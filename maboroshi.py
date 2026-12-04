@@ -11,7 +11,8 @@
     C ......... 怪しい薬を飲む
     M ......... BGM ON/OFF
     R ......... リスタート（クリア後）
-    ESC ....... 終了
+    ESC / R ... 一時停止メニュー（プレイ中。中断してタイトルへ戻れる）
+    ESC ....... 終了（タイトル画面で）
 
   遊び方:
     鉱石を掘って資源とEXPを稼ぎ、ショップでピッケルと能力を強化する。
@@ -20,9 +21,11 @@
 ================================================================================
 """
 
+import json
 import math
 import os
 import random
+import sys
 
 import pyxel
 
@@ -326,6 +329,85 @@ RANKS = [
     (10 ** 9, "D", "ほりほり修行中のナポ", False),
 ]
 DEEP_GATE_SEC = RANKS[1][0]    # ここを切ると深層へ行ける（Aランク）
+CHEAT_RANK = ("-", "うらわざで クリア")   # 裏技を使った回はランクを付けない
+
+
+# ==============================================================================
+#  セーブ
+#    中断セーブ: 一時停止メニューから「中断してタイトルへ」を選んだときだけ書く。
+#      「つづきから」で読み込んだ瞬間に消すので、保存→薬を飲む→ハズレなら
+#      強制終了、で薬を引き直すことはできない。強制終了した回の進行は消える。
+#      再開はその階の入口から。画面上の鉱石や邪魔者は保存しない。
+#    記録: 最高ランクと最速タイム。ずっと残す。裏技を使った回は記録しない。
+#    置き場所: デスクトップ版は pyxel.user_data_dir（Windows なら AppData 配下）、
+#      ブラウザ版はブラウザの localStorage。
+# ==============================================================================
+SAVE_VENDOR = "napodot"
+SAVE_APP = "maboroshi"
+SAVE_VERSION = 1
+IS_WEB = sys.platform == "emscripten"
+
+
+def _store_path(name):
+    return os.path.join(pyxel.user_data_dir(SAVE_VENDOR, SAVE_APP), name + ".json")
+
+
+def store_load(name):
+    try:
+        if IS_WEB:
+            from js import window
+            raw = window.localStorage.getItem(f"{SAVE_APP}.{name}")
+            if raw is None:
+                return None
+        else:
+            path = _store_path(name)
+            if not os.path.exists(path):
+                return None
+            with open(path, encoding="utf-8") as fp:
+                raw = fp.read()
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("v") != SAVE_VERSION:
+        return None
+    return data
+
+
+def store_save(name, data):
+    data = dict(data, v=SAVE_VERSION)
+    try:
+        raw = json.dumps(data, ensure_ascii=False)
+        if IS_WEB:
+            from js import window
+            window.localStorage.setItem(f"{SAVE_APP}.{name}", raw)
+        else:
+            path = _store_path(name)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fp:
+                fp.write(raw)
+            os.replace(tmp, path)     # 書きかけで落ちても前のファイルが壊れない
+        return True
+    except Exception:
+        return False
+
+
+def store_delete(name):
+    try:
+        if IS_WEB:
+            from js import window
+            window.localStorage.removeItem(f"{SAVE_APP}.{name}")
+        else:
+            path = _store_path(name)
+            if os.path.exists(path):
+                os.remove(path)
+    except Exception:
+        pass
+
+
+def rank_order(mark):
+    """ランク記号の強さ。小さいほど良い。"""
+    marks = [r[1] for r in RANKS]
+    return marks.index(mark) if mark in marks else len(marks)
 
 
 # ==============================================================================
@@ -1479,12 +1561,16 @@ class Player:
 class App:
     def __init__(self):
         global FONT
-        pyxel.init(SCREEN_W, SCREEN_H, title="幻鉱 -MABOROSHI-", fps=FPS)
+        # ESC はプレイ中の一時停止に使うので、Pyxel の「ESCで即終了」は切る。
+        pyxel.init(SCREEN_W, SCREEN_H, title="幻鉱 -MABOROSHI-", fps=FPS,
+                   quit_key=pyxel.KEY_NONE)
         FONT = load_jp_font()
         load_resources()
         self.setup_sounds()
         self.bgm_on = True
         self.state = ST_TITLE
+        self.title_cursor = 0
+        self.load_title_saves()
         self.reset()
         pyxel.run(self.update, self.draw)
 
@@ -1517,6 +1603,9 @@ class App:
         self.shop_cursor = 0
         self.shop_scroll = 0
         self.cheat_pos = 0
+        self.cheated = False        # この回で裏技を使った
+        self.paused = False
+        self.pause_cursor = 0
         self.play_frames = 0
         self.clear_page = 0
         self.clear_frames = 0
@@ -1622,13 +1711,166 @@ class App:
         if self.message_timer > 0:
             self.message_timer -= 1
 
+    def load_title_saves(self):
+        self.suspend_data = store_load("suspend")
+        self.record = store_load("record") or {}
+        self.title_cursor = 0
+
+    def title_options(self):
+        if self.suspend_data:
+            return ("resume", "new")
+        return ("new",)
+
     def update_title(self):
+        opts = self.title_options()
+        if pyxel.btnp(pyxel.KEY_DOWN):
+            self.title_cursor = (self.title_cursor + 1) % len(opts)
+        if pyxel.btnp(pyxel.KEY_UP):
+            self.title_cursor = (self.title_cursor - 1) % len(opts)
+        self.title_cursor = min(self.title_cursor, len(opts) - 1)
         if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_SPACE):
+            if opts[self.title_cursor] == "resume" and self.resume(self.suspend_data):
+                return
             self.reset()
             self.state = ST_PLAY
             self.start_bgm()
+            return
+        if pyxel.btnp(pyxel.KEY_ESCAPE) and not IS_WEB:
+            pyxel.quit()
+
+    # --- 中断セーブ ---------------------------------------------------------
+    def suspend_snapshot(self):
+        p = self.player
+        return {
+            "floor": self.floor_index,
+            "level": p.level, "exp": p.exp, "gold": p.gold,
+            "owned": sorted(p.owned),
+            "potions": p.potions, "potions_bought": p.potions_bought,
+            "buff_left": p.buff_left, "buff_mult": p.buff_mult,
+            "upgrades": dict(p.upgrades),
+            "total_mined": p.total_mined, "hp": p.hp,
+            "cat": self.cat is not None, "cat_bell": self.cat_bell,
+            "trinkets": sorted(self.trinkets),
+            "completed": self.completed, "maxed": self.maxed,
+            "phantom_kills": {str(k): v for k, v in self.phantom_kills.items()},
+            "phantom_cooldown": self.phantom_cooldown,
+            "play_frames": self.play_frames,
+            "rank": list(self.rank) if self.rank else None,
+            "clear_time": self.clear_time,
+            "cheated": self.cheated,
+        }
+
+    def suspend(self):
+        if store_save("suspend", self.suspend_snapshot()):
+            self.paused = False
+            pyxel.stop()
+            self.state = ST_TITLE
+            self.load_title_saves()
+        else:
+            self.set_message("セーブできなかった…", 8)
+            self.paused = False
+
+    def resume(self, d):
+        """中断セーブから再開する。読めたらその場でセーブを消す。"""
+        store_delete("suspend")
+        self.suspend_data = None
+        self.reset()
+        p = self.player
+        try:
+            floor = int(d["floor"])
+            if not 0 <= floor < len(FLOORS):
+                raise ValueError(floor)
+            self.floor_index = floor
+            p.level, p.exp, p.gold = int(d["level"]), d["exp"], d["gold"]
+            p.owned = {int(i) for i in d["owned"]} or {0}
+            p.potions, p.potions_bought = int(d["potions"]), int(d["potions_bought"])
+            p.buff_left, p.buff_mult = int(d["buff_left"]), float(d["buff_mult"])
+            for k in p.upgrades:
+                p.upgrades[k] = int(d["upgrades"].get(k, 0))
+            p.total_mined = int(d["total_mined"])
+            p.hp = max(1, min(p.max_hp, int(d["hp"])))
+            self.cat_bell = bool(d["cat_bell"])
+            self.trinkets = set(d["trinkets"])
+            self.completed, self.maxed = bool(d["completed"]), bool(d["maxed"])
+            self.phantom_kills = {int(k): int(v) for k, v in d["phantom_kills"].items()}
+            self.play_frames = int(d["play_frames"])
+            self.rank = tuple(d["rank"]) if d["rank"] else None
+            self.clear_time = int(d["clear_time"])
+            self.cheated = bool(d["cheated"])
+            cooldown = int(d["phantom_cooldown"])
+            has_cat = bool(d["cat"])
+        except Exception:
+            self.reset()
+            self.set_message("セーブが読めなかった… はじめからになります", 8)
+            self.state = ST_PLAY
+            self.start_bgm()
+            return True
+
+        # その階の入口から。鉱石や邪魔者は降りてきたときと同じく作り直す。
+        p.x = SCREEN_W / 2
+        p.y = (FIELD_TOP + FIELD_BOTTOM) / 2
+        if has_cat:
+            self.cat = Cat(p.x - 15, p.y + 4)
+        self.build_background()
+        # 中断で幻の待ち時間を縮められないよう、残りはそのまま引き継ぐ
+        self.phantom_cooldown = max(cooldown, PHANTOM_COOLDOWN // 2)
+        self.pest_timer = self.pest_interval(FLOORS[self.floor_index]["pest"])
+        if self.floor_cleared:
+            # ボスを倒した後に中断した階。もう一度倒さないと降りられないのは理不尽なので
+            self.spawn_ladder(p.x, p.y)
+        self.state = ST_PLAY
+        self.start_bgm()
+        self.set_message("つづきから ―― " + FLOORS[self.floor_index]["name"], 11)
+        return True
+
+    # --- 一時停止 -----------------------------------------------------------
+    PAUSE_OPTIONS = ("つづける", "中断してタイトルへ")
+
+    def update_pause(self):
+        n = len(self.PAUSE_OPTIONS)
+        if pyxel.btnp(pyxel.KEY_DOWN):
+            self.pause_cursor = (self.pause_cursor + 1) % n
+        if pyxel.btnp(pyxel.KEY_UP):
+            self.pause_cursor = (self.pause_cursor - 1) % n
+        if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN):
+            if self.pause_cursor == 0:
+                self.paused = False
+            else:
+                self.suspend()
+            return
+        if (pyxel.btnp(pyxel.KEY_ESCAPE) or pyxel.btnp(pyxel.KEY_R)
+                or pyxel.btnp(pyxel.KEY_X)):
+            self.paused = False
+
+    def record_clear(self):
+        """本編クリアの記録を残す。裏技を使った回は残さない。"""
+        if self.cheated:
+            return
+        rec = dict(self.record)
+        mark = self.rank[0]
+        if "best_rank" not in rec or rank_order(mark) < rank_order(rec["best_rank"]):
+            rec["best_rank"] = mark
+        if "best_time" not in rec or self.clear_time < rec["best_time"]:
+            rec["best_time"] = self.clear_time
+        rec["clears"] = int(rec.get("clears", 0)) + 1
+        self.record = rec
+        store_save("record", rec)
+
+    def record_deep_end(self):
+        if self.cheated or self.record.get("deep_end"):
+            return
+        self.record = dict(self.record, deep_end=True)
+        store_save("record", self.record)
 
     def update_play(self):
+        if self.paused:
+            self.update_pause()
+            return
+        if pyxel.btnp(pyxel.KEY_ESCAPE) or pyxel.btnp(pyxel.KEY_R):
+            # 一時停止。止めている間はタイムも薬の残り時間も進まない。
+            self.paused = True
+            self.pause_cursor = 0
+            return
         self.play_frames += 1
         p = self.player
         p.move()
@@ -1700,6 +1942,7 @@ class App:
             self.cheat_pos += 1
             if self.cheat_pos >= len(CHEAT_CODE):
                 self.cheat_pos = 0
+                self.cheated = True
                 self.player.gold += CHEAT_GOLD
                 self.set_message(f"↑↑↓↓→←→← B A      +{fmt(CHEAT_GOLD)}", 14)
                 pyxel.play(1, 3)
@@ -2126,6 +2369,9 @@ class App:
         if not deep:
             self.rank = self.judge_rank()
             self.clear_time = self.play_frames
+            self.record_clear()
+        else:
+            self.record_deep_end()
         self.deep_end = deep
         self.clear_page = 0
         self.clear_frames = 0
@@ -2135,10 +2381,11 @@ class App:
 
     def judge_rank(self):
         sec = self.play_frames // FPS
-        for limit, mark, title, is_true in RANKS:
-            if sec < limit:
-                return (mark, title, is_true)
-        return RANKS[-1][1:]
+        rank = next((r[1:] for r in RANKS if sec < r[0]), RANKS[-1][1:])
+        if self.cheated:
+            # ランクは付けない。ボーナスステージへ行けるかはタイムどおり。
+            return CHEAT_RANK + (rank[2],)
+        return rank
 
     # --- 階層移動 -----------------------------------------------------------
     def spawn_ladder(self, near_x, near_y):
@@ -2427,6 +2674,11 @@ class App:
             self.reset()
             self.state = ST_PLAY
             self.start_bgm()
+            return
+        if pyxel.btnp(pyxel.KEY_ESCAPE):
+            pyxel.stop()
+            self.state = ST_TITLE
+            self.load_title_saves()
 
     def descend_to_deep(self):
         """本編クリア後、さらに下へ潜る。ランクとタイムは確定済みなので触らない。"""
@@ -2482,6 +2734,8 @@ class App:
         self.draw_bottom_bar()
         if self.state == ST_SHOP:
             self.draw_shop()
+        if self.paused:
+            self.draw_pause()
         if self.finale > 0:
             self.draw_finale_banner()
         if self.fanfare > 0:
@@ -2861,6 +3115,24 @@ class App:
         self.draw_key_hints(SCREEN_W // 2 - self.key_hints_w(pairs) // 2, y0 + h - 18, pairs)
 
     # --- タイトル -----------------------------------------------------------
+    def draw_pause(self):
+        pyxel.dither(0.6)
+        pyxel.rect(0, 0, SCREEN_W, SCREEN_H, 0)
+        pyxel.dither(1.0)
+        w, h = 184, 108
+        x, y = (SCREEN_W - w) // 2, 66
+        panel(x, y, w, h, 1, 10, 5)
+        text_o_center(SCREEN_W // 2, y + 8, "ひと休み", 10)
+        text_o_center(SCREEN_W // 2, y + 24, f"タイム {mmss(self.play_frames)}（停止中）", 6)
+        for i, label in enumerate(self.PAUSE_OPTIONS):
+            ly = y + 46 + i * 18
+            sel = i == self.pause_cursor
+            if sel:
+                pyxel.rect(x + 10, ly - 3, w - 20, FONT_H + 5, 5)
+                text_o(x + 18, ly, "▶", 10)
+            text_o(x + 32, ly, label, 10 if sel else 7)
+        text_o_center(SCREEN_W // 2, y + h - 18, "つづきは その階の入口から", 6)
+
     def draw_title(self):
         t = pyxel.frame_count
         cx = SCREEN_W // 2
@@ -2911,23 +3183,36 @@ class App:
         text_o_center(cx, 90, "ナポと いっしょに", 7)
         text_o_center(cx, 103, "幻の鉱石を ほりほり！", 7)
 
-        # スタートボタン（金色＝押せる）
-        bw, bh = 132, 22
-        bx = cx - bw // 2
-        press = 1 if (t // 15) % 2 == 0 else 0
-        by = 192
-        pyxel.rect(bx, by + 2, bw, bh, 0)
-        pyxel.rect(bx, by + press, bw, bh, 10)
-        pyxel.rectb(bx, by + press, bw, bh, 0)
-        pyxel.line(bx + 1, by + 1 + press, bx + bw - 2, by + 1 + press, 7)
-        text_center(cx, by + 5 + press, f"スタート  [{kn('Z')}]", 1)
+        # スタートボタン（金色＝選んでいる、灰色＝選べる）
+        opts = self.title_options()
+        labels = {"resume": "つづきから", "new": "はじめから" if len(opts) > 1 else "スタート"}
+        bw = 132
+        bh = 22 if len(opts) == 1 else 17
+        top = 192 if len(opts) == 1 else 184
+        for i, key in enumerate(opts):
+            bx, by = cx - bw // 2, top + i * (bh + 3)
+            sel = i == self.title_cursor
+            press = 1 if sel and (t // 15) % 2 == 0 else 0
+            pyxel.rect(bx, by + 2, bw, bh, 0)
+            pyxel.rect(bx, by + press, bw, bh, 10 if sel else 13)
+            pyxel.rectb(bx, by + press, bw, bh, 0)
+            pyxel.line(bx + 1, by + 1 + press, bx + bw - 2, by + 1 + press, 7)
+            label = labels[key] + (f"  [{kn('Z')}]" if sel else "")
+            text_center(cx, by + (bh - FONT_H) // 2 + press, label, 1)
+
+        rec = self.record
+        if rec.get("best_rank"):
+            s = f"ベスト {rec['best_rank']}ランク  {mmss(rec['best_time'])}"
+            if rec.get("deep_end"):
+                s += "  B10F踏破"
+            text_o(4, 4, s, 6)
 
         if PAD_UI:
             text_o_center(cx, 232, "十字キー:うごく  ▼:ほる  ▲:おみせ", 7)
-            text_o_center(cx, 244, "BACK:おんがく", 6)
+            text_o_center(cx, 244, "START:ひと休み  BACK:おんがく", 6)
         else:
             text_o_center(cx, 232, "矢印:うごく  Z:ほる  S:おみせ  M:BGM", 7)
-            text_o_center(cx, 244, "ENTER / SPACE でも はじめられるよ", 6)
+            text_o_center(cx, 244, "ESC:ひと休み（中断セーブもここから）", 6)
 
     # --- クリア -------------------------------------------------------------
     # クリア画面は上から順に立ち上げる。全部が同時に出ると結果表であって
