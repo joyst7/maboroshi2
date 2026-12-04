@@ -404,6 +404,35 @@ def store_delete(name):
         pass
 
 
+# --- 実績 -------------------------------------------------------------------
+#   (キー, 名前, 条件, ひみつ)。ひみつ の実績は、ボーナスステージに一度入るまで
+#   名前も条件も「？？？」にしておく。ボーナスステージの存在そのものが驚きなので。
+#   裏技を使った回は、どの実績も解除しない。
+ACHIEVEMENTS = [
+    ("first_boss", "はじめの一撃", "B1F のボスを砕く", False),
+    ("clear", "幻を手に入れた", "B5F の幻の鉱床を砕く（クリア）", False),
+    ("rank_c", "見習い卒業", "Cランク以上でクリア", False),
+    ("rank_b", "一人前のナポ", "Bランク以上でクリア", False),
+    ("rank_a", "熟練のほりほり", "Aランク以上でクリア", False),
+    ("rank_s", "伝説のほりほり", "Sランクでクリア", False),
+    ("no_potion", "薬いらず", "怪しい薬を飲まずにクリア", False),
+    ("no_down", "無傷の採掘", "一度も力尽きずにクリア", False),
+    ("cat", "ネコと出会う", "ほりほりネコを連れていく", False),
+    ("combo", "100コンボ", "コンボを100までつなぐ", False),
+    ("regular", "常連さん", "3回クリアする", False),
+    ("jackpot", "頭の芯が灼ける", "怪しい薬で最高の当たりを引く", False),
+    ("deep", "その先へ", "ボーナスステージへ潜る", True),
+    ("bell", "鈴の音", "ネコに鈴をつける", True),
+    ("deep_end", "坑道の底", "B10F の主を砕いて地上へ帰る", True),
+    ("bonus_rush", "駆け抜け", "ボーナスステージを8分以内で踏破", True),
+    ("badges", "コレクター", "バッジを3つそろえる", True),
+    ("maxed", "完全制覇", "レベル上限に到達する", True),
+]
+ACH_NAME = {k: n for k, n, _, _ in ACHIEVEMENTS}
+TOAST_TIME = 80
+BONUS_RUSH_SEC = 8 * 60        # 実績「駆け抜け」: ボーナスステージをこの秒数未満で
+
+
 def rank_order(mark):
     """ランク記号の強さ。小さいほど良い。"""
     marks = [r[1] for r in RANKS]
@@ -973,6 +1002,19 @@ class Ore:
                 self.acc_dmg = 0
                 self.acc_crit = False
 
+    def draw_sparkle(self, x, y):
+        """その階でいちばん高価な鉱石だけ、ときどき十字にきらっと光らせる。
+        色だけでは価値の順番が分かりにくい深層でも、光っていれば当たりだと分かる。"""
+        sx, sy = x + 7, y - 7
+        t = (pyxel.frame_count + int(self.x * 7 + self.y * 3)) % 30
+        if t >= 16:
+            pyxel.pset(sx, sy, 10)          # 光っていない間も、小さな粒だけ残す
+            return
+        size = (1, 2, 3, 4, 4, 3, 2, 1)[t // 2]
+        pyxel.line(sx - size, sy, sx + size, sy, 7)
+        pyxel.line(sx, sy - size, sx, sy + size, 7)
+        pyxel.pset(sx, sy, 10)
+
     def draw_shape(self, x, y):
         """スプライトが無いときの図形描画。新しい鉱石はまず これで出る。"""
         col, dark = self.col, self.dark
@@ -987,7 +1029,7 @@ class Ore:
         pyxel.pset(x - self.r * 0.4, y - self.r * 0.45, 7)
         pyxel.pset(x - self.r * 0.4 + 1, y - self.r * 0.45, 7)
 
-    def draw(self, targeted=False):
+    def draw(self, targeted=False, best=False):
         ox = oy = 0
         if self.hit_shake > 0:
             ox, oy = random.randint(-1, 1), random.randint(-1, 1)
@@ -1005,6 +1047,9 @@ class Ore:
                 pyxel.blt(x - 8, y - 8, 0, u, v, 16, 16, COLKEY)
             elif self.kind in SPR_ORE_RECOLOR:
                 # 専用の絵がまだ無い種類。既存の絵を色だけ差し替えて描く。
+                # 深層は床の色と鉱石の色が近い階がある（B8 の紫の床に紫の虚鉱など）。
+                # 黒い縁を敷いて、どの床の上でも形が浮くようにする。
+                pyxel.circ(x, y, 9, 0)
                 base, remap = SPR_ORE_RECOLOR[self.kind]
                 u, v = SPR_ORE[base]
                 for src, dst in remap.items():
@@ -1027,8 +1072,15 @@ class Ore:
         if targeted:
             pyxel.circb(x, y, self.r + 2, 7 if (pyxel.frame_count // 4) % 2 == 0 else 10)
 
+        if best and not self.phantom:
+            self.draw_sparkle(x, y)
+
         if not self.phantom:
-            bw, bx, by = self.r * 2, x - self.r, y - self.r - 5
+            # HPバーは鉱石の下に置く。ダメージの数字は上へ飛んでいくので、
+            # 数字がいくら出てもバーは隠れない。
+            bw, bx = self.r * 2, x - self.r
+            by = y + (9 if HAS_SPRITES else self.r + 2)
+            pyxel.rect(bx - 1, by - 1, bw + 2, 4, 0)
             pyxel.rect(bx, by, bw, 2, 1)
             pyxel.rect(bx, by, max(0, int(bw * self.hp_ratio)), 2, 11)
 
@@ -1604,6 +1656,10 @@ class App:
         self.shop_scroll = 0
         self.cheat_pos = 0
         self.cheated = False        # この回で裏技を使った
+        self.potion_used = False    # この回で薬を飲んだ（実績「薬いらず」用）
+        self.downed = False         # この回で力尽きた（実績「無傷の採掘」用）
+        self.toasts = []            # 実績解除の知らせ。[キー, 残りフレーム]
+        self.new_best = False       # クリア画面で「新記録」を出すか
         self.paused = False
         self.pause_cursor = 0
         self.play_frames = 0
@@ -1650,6 +1706,7 @@ class App:
         s[8].set("a3", "n", "3", "f", 12)                       # コウモリの気配
         s[9].set("c2g1", "n", "76", "f", 10)                    # 弾かれた
         s[10].set("e4a4", "s", "43", "n", 7)                    # ネコが飛びかかった
+        s[11].set("g3c4e4g4c4", "s", "45666", "n", 6)            # 実績解除
 
         s[20].set("c1rrrg1rrra1rrrf1rrr", "t", "6", "n", 26)    # BGM ベース
         s[21].set("rrc2rrg2rrra2rrf2rr", "p", "5", "f", 26)     # BGM 上モノ
@@ -1710,18 +1767,59 @@ class App:
                 self.shake = 0.0
         if self.message_timer > 0:
             self.message_timer -= 1
+        self.update_toasts()
 
     def load_title_saves(self):
         self.suspend_data = store_load("suspend")
         self.record = store_load("record") or {}
+        self.ach = set(self.record.get("ach", []))
+        self.migrate_record()
         self.title_cursor = 0
+        self.title_view = None      # "ach" のとき実績一覧を出す
+        self.ach_cursor = 0
+
+    def migrate_record(self):
+        """実績ができる前の記録から、取れていたはずの実績を黙って埋める。"""
+        rec = self.record
+        got = set()
+        if rec.get("best_rank"):
+            got.add("clear")
+            order = rank_order(rec["best_rank"])
+            for mark, key in (("C", "rank_c"), ("B", "rank_b"), ("A", "rank_a"), ("S", "rank_s")):
+                if order <= rank_order(mark):
+                    got.add(key)
+            if order <= rank_order("A"):
+                got.add("deep")         # Aランク以上ならボーナスステージに入れていた
+            got.add("first_boss")
+        if rec.get("deep_end"):
+            got |= {"deep", "deep_end"}
+        if int(rec.get("clears", 0)) >= 3:
+            got.add("regular")
+        if not got <= self.ach:
+            self.ach |= got
+            self.record = dict(rec, ach=sorted(self.ach))
+            store_save("record", self.record)
 
     def title_options(self):
         if self.suspend_data:
-            return ("resume", "new")
-        return ("new",)
+            return ("resume", "new", "ach")
+        return ("new", "ach")
 
     def update_title(self):
+        if self.title_view == "ach":
+            n = len(ACHIEVEMENTS)
+            c = self.ach_cursor
+            if pyxel.btnp(pyxel.KEY_RIGHT) or pyxel.btnp(pyxel.KEY_LEFT):
+                c ^= 1
+            if pyxel.btnp(pyxel.KEY_DOWN):
+                c = (c + 2) % n
+            if pyxel.btnp(pyxel.KEY_UP):
+                c = (c - 2) % n
+            self.ach_cursor = min(c, n - 1)
+            if any(pyxel.btnp(k) for k in (pyxel.KEY_Z, pyxel.KEY_X, pyxel.KEY_S,
+                                           pyxel.KEY_RETURN, pyxel.KEY_ESCAPE)):
+                self.title_view = None
+            return
         opts = self.title_options()
         if pyxel.btnp(pyxel.KEY_DOWN):
             self.title_cursor = (self.title_cursor + 1) % len(opts)
@@ -1729,6 +1827,10 @@ class App:
             self.title_cursor = (self.title_cursor - 1) % len(opts)
         self.title_cursor = min(self.title_cursor, len(opts) - 1)
         if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_SPACE):
+            if opts[self.title_cursor] == "ach":
+                self.title_view = "ach"
+                pyxel.play(1, 4)
+                return
             if opts[self.title_cursor] == "resume" and self.resume(self.suspend_data):
                 return
             self.reset()
@@ -1758,6 +1860,8 @@ class App:
             "rank": list(self.rank) if self.rank else None,
             "clear_time": self.clear_time,
             "cheated": self.cheated,
+            "potion_used": self.potion_used,
+            "downed": self.downed,
         }
 
     def suspend(self):
@@ -1797,6 +1901,8 @@ class App:
             self.rank = tuple(d["rank"]) if d["rank"] else None
             self.clear_time = int(d["clear_time"])
             self.cheated = bool(d["cheated"])
+            self.potion_used = bool(d.get("potion_used", False))
+            self.downed = bool(d.get("downed", False))
             cooldown = int(d["phantom_cooldown"])
             has_cat = bool(d["cat"])
         except Exception:
@@ -1842,6 +1948,35 @@ class App:
                 or pyxel.btnp(pyxel.KEY_X)):
             self.paused = False
 
+    # --- 実績 ---------------------------------------------------------------
+    def unlock(self, key):
+        if self.cheated or key in self.ach:
+            return
+        self.ach.add(key)
+        self.record = dict(self.record, ach=sorted(self.ach))
+        store_save("record", self.record)
+        self.toasts.append([key, TOAST_TIME])
+        pyxel.play(1, 11)       # ch2,3 は BGM が使うので、効果音の ch1 で鳴らす
+
+    def unlock_clear(self):
+        """本編クリアで解ける実績をまとめて見る。"""
+        self.unlock("clear")
+        order = rank_order(self.rank[0])
+        for mark, key in (("C", "rank_c"), ("B", "rank_b"), ("A", "rank_a"), ("S", "rank_s")):
+            if order <= rank_order(mark):
+                self.unlock(key)
+        if not self.potion_used:
+            self.unlock("no_potion")
+        if not self.downed:
+            self.unlock("no_down")
+
+    def update_toasts(self):
+        if self.toasts:
+            # 一度にたくさん取ったとき（初クリアなど）は、待たせすぎないよう早送り
+            self.toasts[0][1] -= 2 if len(self.toasts) > 2 else 1
+            if self.toasts[0][1] <= 0:
+                self.toasts.pop(0)
+
     def record_clear(self):
         """本編クリアの記録を残す。裏技を使った回は残さない。"""
         if self.cheated:
@@ -1852,15 +1987,29 @@ class App:
             rec["best_rank"] = mark
         if "best_time" not in rec or self.clear_time < rec["best_time"]:
             rec["best_time"] = self.clear_time
+            self.new_best = "best_time" in self.record   # 初回は「新記録」と言わない
         rec["clears"] = int(rec.get("clears", 0)) + 1
         self.record = rec
         store_save("record", rec)
+        if rec["clears"] >= 3:
+            self.unlock("regular")
+
+    @property
+    def bonus_time(self):
+        """ボーナスステージ（B6〜B10）にかかった時間。"""
+        return max(0, self.play_frames - self.clear_time)
 
     def record_deep_end(self):
-        if self.cheated or self.record.get("deep_end"):
+        if self.cheated:
             return
-        self.record = dict(self.record, deep_end=True)
-        store_save("record", self.record)
+        rec = dict(self.record, deep_end=True)
+        if "best_bonus" not in rec or self.bonus_time < rec["best_bonus"]:
+            self.new_best = "best_bonus" in rec
+            rec["best_bonus"] = self.bonus_time
+        self.record = rec
+        store_save("record", rec)
+        if self.bonus_time < BONUS_RUSH_SEC * FPS:
+            self.unlock("bonus_rush")
 
     def update_play(self):
         if self.paused:
@@ -2061,6 +2210,8 @@ class App:
         """HPが尽きた。B1〜B5では1階層戻されるだけで、装備も金も強化もそのまま残る。
         失うのは時間だけ。タイムで評価されるこのゲームでは、それで十分に重い。"""
         p = self.player
+        if self.rank is None:
+            self.downed = True      # 本編中だけ数える。ボーナスステージは別腹
         p.hp = p.max_hp
         p.invuln = PLAYER_INVULN * 2
         p.kbx = p.kby = 0.0
@@ -2222,6 +2373,8 @@ class App:
         p = self.player
         p.swing = 4
         p.combo += 1
+        if p.combo >= 100:
+            self.unlock("combo")
         p.last_hit_frame = pyxel.frame_count
         p.face = 1 if ore.x >= p.x else -1
 
@@ -2314,14 +2467,18 @@ class App:
     def on_phantom_break(self, ore):
         p = self.player
 
-        if self.floor_index == NORMAL_LAST:
+        if self.floor_index == NORMAL_LAST and self.rank is None:
             # 本編クリア。ランクとタイムをここで確定させ、以後は動かさない。
+            # ボーナスステージで力尽きて B5 に戻されたあと、もう一度ボスを砕いても
+            # クリアをやり直さない（rank が決まっていれば、ふつうのボス扱い）。
             p.gold += int(ore.gold * p.gold_mult)
             p.gain_exp(ore.exp * self.exp_mult)
             self.enter_clear(deep=False)
             return
 
         pyxel.play(1, 7)
+        if self.floor_index == 0:
+            self.unlock("first_boss")
         first = not self.floor_cleared
         rate = self.phantom_reward_rate()
         self.phantom_kills[self.floor_index] = self.phantom_kills.get(self.floor_index, 0) + 1
@@ -2366,12 +2523,17 @@ class App:
         pyxel.stop()
         pyxel.play(1, 7)
         pyxel.play(2, 4)              # 追加のきらめき
+        self.new_best = False
         if not deep:
             self.rank = self.judge_rank()
             self.clear_time = self.play_frames
+            # B5 は撃破済みとして扱う。戻されたときのハシゴや、再撃破の取り分がそろう
+            self.phantom_kills[NORMAL_LAST] = max(1, self.phantom_kills.get(NORMAL_LAST, 0))
             self.record_clear()
+            self.unlock_clear()
         else:
             self.record_deep_end()
+            self.unlock("deep_end")
         self.deep_end = deep
         self.clear_page = 0
         self.clear_frames = 0
@@ -2449,6 +2611,7 @@ class App:
             self.set_message("怪しい薬を持っていない", 13)
             return
         p.potions -= 1
+        self.potion_used = True
         mult, sec = self.roll_potion()
         p.buff_mult = mult
         p.buff_left = int(sec * FPS)
@@ -2470,6 +2633,7 @@ class App:
         self.set_message(msg, col)
         if mult >= top:
             self.add_shake(SHAKE_PHANTOM)
+            self.unlock("jackpot")
         for _ in range(40 if mult >= top else (18 if mult >= 1.9 else 8)):
             self.particles.append(
                 Particle(p.x, p.y, 7 if mult >= top else 10, speed=3.0, life=26))
@@ -2602,9 +2766,11 @@ class App:
         elif item["type"] == "bell":
             self.cat_bell = True
             self.set_message("ネコが鈴をつけた！  身のこなしが軽くなった", 11)
+            self.unlock("bell")
         elif item["type"] == "cat":
             self.cat = Cat(p.x - p.face * 15, p.y + 4)
             self.set_message("ほりほりネコが ついてきた！", 11)
+            self.unlock("cat")
         elif item["type"] == "trinket":
             self.trinkets.add(item["key"])
             self.set_message(f"{item['label']} を買った。……で、なんの意味が？", 14)
@@ -2641,6 +2807,7 @@ class App:
             return
         if len(self.trinkets) >= len(TRINKETS):
             self.completed = True
+            self.unlock("badges")
             self.celebrate(("バッジ ３つ そろった！",
                             f"ここから 経験値 {COMPLETE_EXP_MULT}倍！",
                             f"めざせ レベル {MAX_LEVEL}"), col=10)
@@ -2649,6 +2816,7 @@ class App:
         if self.maxed or self.player.level < MAX_LEVEL:
             return
         self.maxed = True
+        self.unlock("maxed")
         self.celebrate((f"レベル {MAX_LEVEL} 到達！",
                         "もう これ以上 強くなれない",
                         "完全制覇！"), col=7, burst=140)
@@ -2675,7 +2843,10 @@ class App:
             self.state = ST_PLAY
             self.start_bgm()
             return
-        if pyxel.btnp(pyxel.KEY_ESCAPE):
+        # 掘る最中の連打がそのまま入って、結果も見ずにタイトルへ戻らないよう、
+        # 「もう一度」の案内が出てからだけ受け付ける。
+        if (self.clear_frames >= self.CLEAR_CUE["prompt"]
+                and (pyxel.btnp(pyxel.KEY_ESCAPE) or pyxel.btnp(pyxel.KEY_X))):
             pyxel.stop()
             self.state = ST_TITLE
             self.load_title_saves()
@@ -2683,6 +2854,7 @@ class App:
     def descend_to_deep(self):
         """本編クリア後、さらに下へ潜る。ランクとタイムは確定済みなので触らない。"""
         self.floor_index = NORMAL_LAST + 1
+        self.unlock("deep")
         self.state = ST_PLAY
         self.ladder = None
         self.ores = []
@@ -2726,6 +2898,7 @@ class App:
             return
         if self.state == ST_CLEAR:
             self.draw_clear()
+            self.draw_toast()
             return
 
         pyxel.cls(0)
@@ -2740,6 +2913,34 @@ class App:
             self.draw_finale_banner()
         if self.fanfare > 0:
             self.draw_fanfare()
+        self.draw_toast()
+
+    def draw_toast(self):
+        """実績解除の知らせ。上の帯の上にかぶせて、上からすべり込ませる。"""
+        if not self.toasts:
+            return
+        key, left = self.toasts[0]
+        slide = min(TOAST_TIME - left, left, 6)
+        y = -18 + slide * 3
+        pyxel.rect(0, y, SCREEN_W, 18, 1)
+        pyxel.rect(0, y + 17, SCREEN_W, 1, 10)
+        self.draw_ach_icon(6, y + 4, True)
+        text_o(20, y + 3, "じっせき解除！", 10)
+        text_o(20 + text_w("じっせき解除！") + 8, y + 3, ACH_NAME[key], 7)
+
+    @staticmethod
+    def draw_ach_icon(x, y, got):
+        """10x10 の実績マーク。取ったら金の星、まだなら空の枠。"""
+        if got:
+            pyxel.rect(x, y, 10, 10, 9)
+            pyxel.rectb(x, y, 10, 10, 0)
+            cx, cy = x + 5, y + 5
+            pyxel.tri(cx, cy - 4, cx - 3, cy + 3, cx + 3, cy + 3, 10)
+            pyxel.tri(cx - 4, cy - 1, cx + 4, cy - 1, cx, cy + 2, 10)
+            pyxel.pset(cx, cy - 2, 7)
+        else:
+            pyxel.rect(x, y, 10, 10, 1)
+            pyxel.rectb(x, y, 10, 10, 5)
 
     # --- 盤面 ---------------------------------------------------------------
     def draw_field(self):
@@ -2779,18 +2980,17 @@ class App:
         if self.ladder:
             self.draw_ladder(*self.ladder)
 
-        # 採掘範囲の届く円を薄く見せる（伸ばしているときだけ）
+        # 採掘範囲（伸ばしているときだけ）
         if self.player.upgrades["reach"] > 0:
-            rr = self.mine_reach
-            col = 12 if pyxel.btn(pyxel.KEY_Z) else 1
-            pyxel.circb(int(self.player.x), int(self.player.y), int(rr), col)
+            self.draw_reach()
 
         if self.finale > 0:
             self.draw_finale_rings()
 
         target = self.find_target()
+        best = self.best_kind()
         for o in sorted(self.ores, key=lambda o: o.y):
-            o.draw(targeted=(o is target))
+            o.draw(targeted=(o is target), best=(o.kind == best))
         if self.cat is not None:
             self.cat.draw()
         self.player.draw()
@@ -2806,6 +3006,41 @@ class App:
         self.draw_badges()
         pyxel.line(0, FIELD_TOP - 1, SCREEN_W, FIELD_TOP - 1, 5)
         pyxel.line(0, FIELD_BOTTOM, SCREEN_W, FIELD_BOTTOM, 5)
+
+    def best_kind(self):
+        """この階に出る鉱石のうち、いちばん高く売れる種類。"""
+        fl = FLOORS[self.floor_index]
+        kinds = list(fl["spawn"]) + list(fl.get("spawn_luck", {}))
+        return max(kinds, key=lambda k: ORE_TYPES[k]["gold"])
+
+    def draw_reach(self):
+        """採掘範囲。円の線を引くのではなく、
+        ・ふだんは足もとに点線の輪をゆっくり回して「ここまで届く」とだけ見せる
+        ・振るたびに、ピッケルの衝撃が地面を伝わる波を輪まで走らせる
+        で、離れた鉱石が砕けるのは「衝撃波が届くから」に見えるようにする。"""
+        p = self.player
+        rr = self.mine_reach
+        cx, cy = p.x, p.y
+        # 点線の輪。長さ2pxの点を等間隔に並べて回す
+        n = max(16, int(rr * 0.9))
+        rot = pyxel.frame_count * 0.015
+        # どの階の床の上でも見えるよう、白を半分だけ（ディザ）で置く
+        pyxel.dither(0.85 if pyxel.btn(pyxel.KEY_Z) else 0.5)
+        step = 2.4 / max(rr, 1)
+        for i in range(n):
+            a = rot + i * math.tau / n
+            pyxel.line(cx + math.cos(a) * rr, cy + math.sin(a) * rr,
+                       cx + math.cos(a + step) * rr, cy + math.sin(a + step) * rr, 7)
+        pyxel.dither(1.0)
+        # 衝撃波。振った直後の数フレームだけ、内側から輪まで広がる
+        if p.swing > 0:
+            k = (4 - p.swing) / 3.0           # 0 → 1
+            r = rr * (0.3 + 0.7 * k)
+            pyxel.dither(1.0 - 0.6 * k)
+            pyxel.circb(cx, cy, r, 7 if k < 0.5 else 6)
+            if k < 0.7:
+                pyxel.circb(cx, cy, r * 0.75, 13)
+            pyxel.dither(1.0)
 
     def draw_badges(self):
         """バッジ棚を盤面の右上に出す。空き枠も見せて、あと何個かを分からせる。
@@ -3133,6 +3368,34 @@ class App:
             text_o(x + 32, ly, label, 10 if sel else 7)
         text_o_center(SCREEN_W // 2, y + h - 18, "つづきは その階の入口から", 6)
 
+    def draw_achievements(self):
+        """実績の一覧。2列に並べて、取ったものは金色に塗りつぶす。
+        条件は、カーソルを合わせた実績のぶんだけ下の枠に出す。"""
+        pyxel.cls(1)
+        text_o_center(SCREEN_W // 2, 4, f"じっせき   {len(self.ach)} / {len(ACHIEVEMENTS)}", 10)
+        revealed = "deep" in self.ach
+        col_w, row_h, top = 122, 19, 20
+        for i, (key, name, cond, secret) in enumerate(ACHIEVEMENTS):
+            cx = 5 + (i % 2) * (col_w + 2)
+            cy = top + (i // 2) * row_h
+            got = key in self.ach
+            hide = secret and not revealed and not got
+            sel = i == self.ach_cursor
+            pyxel.rect(cx, cy, col_w, row_h - 2, 5 if got else 0)
+            pyxel.rectb(cx, cy, col_w, row_h - 2, 7 if sel else (10 if got else 5))
+            if sel:
+                pyxel.rectb(cx - 1, cy - 1, col_w + 2, row_h, 7)
+            self.draw_ach_icon(cx + 3, cy + 3, got)
+            text_o(cx + 17, cy + 2, "？？？" if hide else name, 10 if got else 6)
+        key, name, cond, secret = ACHIEVEMENTS[self.ach_cursor]
+        got = key in self.ach
+        hide = secret and not revealed and not got
+        py = top + (len(ACHIEVEMENTS) + 1) // 2 * row_h + 1
+        panel(5, py, SCREEN_W - 10, 34, 0, 10 if got else 5, 1)
+        text_o(12, py + 4, "達成！" if got else "まだ", 10 if got else 13)
+        text_o(12, py + 18, "ボーナスステージで わかる" if hide else cond, 7)
+        text_o_center(SCREEN_W // 2, 243, f"十字/矢印:えらぶ  [{kn('X')}] もどる", 6)
+
     def draw_title(self):
         t = pyxel.frame_count
         cx = SCREEN_W // 2
@@ -3184,17 +3447,22 @@ class App:
         text_o_center(cx, 103, "幻の鉱石を ほりほり！", 7)
 
         # スタートボタン（金色＝選んでいる、灰色＝選べる）
+        if self.title_view == "ach":
+            self.draw_achievements()
+            return
         opts = self.title_options()
-        labels = {"resume": "つづきから", "new": "はじめから" if len(opts) > 1 else "スタート"}
+        labels = {"resume": "つづきから",
+                  "new": "はじめから" if "resume" in opts else "スタート",
+                  "ach": f"じっせき {len(self.ach)}/{len(ACHIEVEMENTS)}"}
         bw = 132
-        bh = 22 if len(opts) == 1 else 17
-        top = 192 if len(opts) == 1 else 184
+        bh = 17 if len(opts) == 2 else 15
+        top = 186 if len(opts) == 2 else 178
         for i, key in enumerate(opts):
             bx, by = cx - bw // 2, top + i * (bh + 3)
             sel = i == self.title_cursor
             press = 1 if sel and (t // 15) % 2 == 0 else 0
             pyxel.rect(bx, by + 2, bw, bh, 0)
-            pyxel.rect(bx, by + press, bw, bh, 10 if sel else 13)
+            pyxel.rect(bx, by + press, bw, bh, 10 if sel else (6 if key == "ach" else 13))
             pyxel.rectb(bx, by + press, bw, bh, 0)
             pyxel.line(bx + 1, by + 1 + press, bx + bw - 2, by + 1 + press, 7)
             label = labels[key] + (f"  [{kn('Z')}]" if sel else "")
@@ -3202,10 +3470,9 @@ class App:
 
         rec = self.record
         if rec.get("best_rank"):
-            s = f"ベスト {rec['best_rank']}ランク  {mmss(rec['best_time'])}"
-            if rec.get("deep_end"):
-                s += "  B10F踏破"
-            text_o(4, 4, s, 6)
+            text_o(4, 4, f"ベスト {rec['best_rank']}  {mmss(rec['best_time'])}", 6)
+            if rec.get("best_bonus") is not None:
+                text_o_r(SCREEN_W - 4, 4, f"ボーナス {mmss(rec['best_bonus'])}", 6)
 
         if PAD_UI:
             text_o_center(cx, 232, "十字キー:うごく  ▼:ほる  ▲:おみせ", 7)
@@ -3265,10 +3532,11 @@ class App:
             text_o_center(SCREEN_W // 2 + 14, box_y + (box_h - FONT_H) // 2, title, 10)
 
         rows = [
-            ("クリアタイム" if not self.deep_end else "総プレイ時間",
-             mmss(self.play_frames if self.deep_end else (self.clear_time or self.play_frames))),
+            ("クリアタイム" if not self.deep_end else "ボーナスタイム",
+             mmss(self.bonus_time if self.deep_end else (self.clear_time or self.play_frames))),
+            *([("総プレイ時間", mmss(self.play_frames))] if self.deep_end else []),
             ("最終レベル", f"Lv.{p.level}" + (" / MAX" if self.maxed else "")),
-            ("最終ピッケル", PICKAXES[p.pickaxe]["name"]),
+            *([] if self.deep_end else [("最終ピッケル", PICKAXES[p.pickaxe]["name"])]),
             ("掘った鉱石", f"{p.total_mined} 個"),
         ]
         if self.deep_end:
@@ -3280,12 +3548,14 @@ class App:
             y = rows_top + i * 13
             text_o(34, y, k, 6)
             text_o(140, y, v, 7)
+            if i == 0 and self.new_best and (pyxel.frame_count // 8) % 2 == 0:
+                text_o(140 + text_w(v) + 6, y, "新記録！", 8)
         hy = rows_top + len(rows) * 13 + 4
 
         if t >= cue["hint"]:
             blink = (pyxel.frame_count // 15) % 2 == 0
             if self.deep_end and not self.completed:
-                text_o_center(SCREEN_W // 2, hy, "バッジを３つ集めるとやりこみ解放", 13)
+                text_o_center(SCREEN_W // 2, hy, "バッジ３つで やりこみ解放", 13)
                 if blink:
                     text_o_center(SCREEN_W // 2, hy + 13, f"[{kn('Z')}] さいごまで見る", 11)
             elif self.deep_end:
@@ -3299,7 +3569,7 @@ class App:
                 text_o_center(SCREEN_W // 2, hy, f"{DEEP_GATE_SEC // 60}分以内でボーナス解放", 13)
 
         if t >= cue["prompt"]:
-            text_o_center(SCREEN_W // 2, 234, f"[{kn('R')}] もう一度掘る", 6)
+            text_o_center(SCREEN_W // 2, 234, f"[{kn('R')}] もう一度掘る  [{kn('X')}] タイトルへ", 6)
             # ナポがよろこんで跳ねる
             hop = abs(int(math.sin(pyxel.frame_count * 0.2) * 5))
             sprite_scaled(*SPR_MINER[1], 16, 226, 196 - hop, 2)
@@ -3352,7 +3622,7 @@ class App:
         sprite_scaled(*SPR_MINER[1], 16, 226, 176 - hop, 2)
         if (pyxel.frame_count // 15) % 2 == 0:
             if self.deep_end:
-                text_o_center(SCREEN_W // 2, 232, f"[{kn('R')}] もう一度掘る", 11)
+                text_o_center(SCREEN_W // 2, 232, f"[{kn('R')}] もう一度掘る  [{kn('X')}] タイトルへ", 11)
             else:
                 text_o_center(SCREEN_W // 2, 232, f"[{kn('Z')}] さらに潜る    [{kn('R')}] もう一度掘る", 11)
 
