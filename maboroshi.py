@@ -6,12 +6,13 @@
   操作:
     矢印キー ... 移動
     Z ......... 採掘（押しっぱなしで自動連打。手動連打はそれより速く掘れる）
-    X ......... ハシゴを降りる
-    S ......... ショップ
-    C ......... 怪しい薬を飲む
+    X ......... ひと休みメニュー（中断してタイトルへ戻れる）／もどる
+    C ......... ショップ
+    V ......... 怪しい薬を飲む
+    ハシゴ ...... 触ると「そのまま / おりる」を聞く
     M ......... BGM ON/OFF
     R ......... リスタート（クリア後）
-    Enter/ESC . 一時停止メニュー（プレイ中。中断してタイトルへ戻れる）
+    （キーボードの下の段 Z X C V だけで遊べる。旧キーの S・Enter・ESC も動く）
     ESC ....... 終了（タイトル画面で）
 
   遊び方:
@@ -34,8 +35,8 @@ import pyxel
 #    ブラウザ版は Pyxel が画面に仮想パッド（十字キー＋丸い4ボタン＋START/BACK）を出す。
 #    ゲーム側は pyxel.btn(キー) でキーボードしか見ていないので、ここで
 #    「そのキーに対応するパッドのボタン」も押されたことにする。ゲーム本体は無改造。
-#      十字キー = 矢印    下ボタン = Z(ほる)    右 = X(はしご)
-#      左 = C(くすり)     上 = S(みせ)          START = R(もう一度)  BACK = M(BGM)
+#      十字キー = 矢印    下ボタン = Z(ほる)    右 = X(休む/もどる)
+#      左 = C(みせ)       上 = V(くすり)        START = R(休む/もう一度)  BACK = M(BGM)
 # ==============================================================================
 _PAD = {
     pyxel.KEY_UP: (pyxel.GAMEPAD1_BUTTON_DPAD_UP,),
@@ -45,7 +46,7 @@ _PAD = {
     pyxel.KEY_Z: (pyxel.GAMEPAD1_BUTTON_A,),
     pyxel.KEY_X: (pyxel.GAMEPAD1_BUTTON_B,),
     pyxel.KEY_C: (pyxel.GAMEPAD1_BUTTON_X,),
-    pyxel.KEY_S: (pyxel.GAMEPAD1_BUTTON_Y,),
+    pyxel.KEY_V: (pyxel.GAMEPAD1_BUTTON_Y,),
     pyxel.KEY_R: (pyxel.GAMEPAD1_BUTTON_START,),
     pyxel.KEY_M: (pyxel.GAMEPAD1_BUTTON_BACK,),
 }
@@ -89,9 +90,9 @@ def _btnr(key):
 
 pyxel.btn, pyxel.btnp, pyxel.btnr = _btn, _btnp, _btnr
 
-#   パッドの丸ボタンの並び（上=S 左=C 右=X 下=Z）。画面の操作表示で、押す場所を光らせる
-PAD_DOT = {"S": (6, 1), "C": (2, 5), "X": (10, 5), "Z": (6, 9)}   # キャップ内の位置
-PAD_NAME = {"Z": "▼", "X": "▶", "C": "◀", "S": "▲", "R": "START", "M": "BACK"}
+#   パッドの丸ボタンの並び（上=V 左=C 右=X 下=Z）。画面の操作表示で、押す場所を光らせる
+PAD_DOT = {"V": (6, 1), "C": (2, 5), "X": (10, 5), "Z": (6, 9)}   # キャップ内の位置
+PAD_NAME = {"Z": "▼", "X": "▶", "C": "◀", "V": "▲", "R": "START", "M": "BACK"}
 
 
 def kn(key):
@@ -1829,6 +1830,9 @@ class App:
         self.new_best = False       # クリア画面で「新記録」を出すか
         self.paused = False
         self.pause_cursor = 0
+        self.ladder_ask = False      # ハシゴに触って「そのまま / おりる」を聞いている
+        self.ladder_cursor = 0
+        self.ladder_snooze = False   # 「そのまま」を選んだら、離れるまで聞かない
         self.play_frames = 0
         self.clear_page = 0
         self.clear_frames = 0
@@ -2020,9 +2024,6 @@ class App:
         """お話のあと、坑道に入る。タイムはここから数える。"""
         self.state = ST_PLAY
         self.start_bgm()
-        pause_key = "Enter" if not PAD_UI else kn("R")
-        self.set_message(f"{pause_key} で ひと休み・中断セーブ", 6)
-        self.message_timer = 150
 
     def draw_intro(self):
         t = pyxel.frame_count
@@ -2201,6 +2202,58 @@ class App:
                 or pyxel.btnp(pyxel.KEY_X)):
             self.paused = False
 
+    # --- ハシゴ -------------------------------------------------------------
+    def near_ladder(self, r=14):
+        return (self.ladder is not None and
+                math.hypot(self.player.x - self.ladder[0], self.player.y - self.ladder[1]) <= r)
+
+    def ladder_options(self):
+        last = self.floor_index == len(FLOORS) - 1
+        return ("そのまま", "坑道を出る" if last else "おりる")
+
+    def check_ladder_touch(self):
+        """ハシゴに触ったら聞く。「そのまま」を選んだら、一度離れるまで聞かない。"""
+        if self.ladder_snooze:
+            if not self.near_ladder(22):
+                self.ladder_snooze = False
+            return
+        if self.near_ladder():
+            self.ladder_ask = True
+            self.ladder_cursor = 0          # 最初は「そのまま」。掘る連打でうっかり降りない
+            pyxel.play(1, 0)
+
+    def update_ladder_ask(self):
+        self.play_frames += 1      # 聞いている間もタイムは進む（休むとは別）
+        if pyxel.btnp(pyxel.KEY_DOWN) or pyxel.btnp(pyxel.KEY_UP):
+            self.ladder_cursor ^= 1
+            pyxel.play(1, 0)
+        if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN):
+            self.ladder_ask = False
+            if self.ladder_cursor == 1:
+                self.try_descend()
+            else:
+                self.ladder_snooze = True
+            return
+        if pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
+            self.ladder_ask = False
+            self.ladder_snooze = True
+
+    def draw_ladder_ask(self):
+        opts = self.ladder_options()
+        w, h = 120, 62
+        lx, ly = self.ladder
+        x = max(4, min(SCREEN_W - w - 4, int(lx) - w // 2))
+        y = int(ly) - 14 - h if ly - 14 - h >= FIELD_TOP + 2 else int(ly) + 16
+        panel(x, y, w, h, 1, 10, 5)
+        for i, label in enumerate(opts):
+            oy = y + 8 + i * 17
+            if i == self.ladder_cursor:
+                pyxel.rect(x + 6, oy - 3, w - 12, FONT_H + 5, 5)
+                text_o(x + 12, oy, "▶", 10)
+            text_o(x + 26, oy, label, 10 if i == self.ladder_cursor else 7)
+        self.draw_cmd_box(x + w // 2 - self.cmd_box_w("Z", "けってい") // 2, y + h - 19,
+                          "Z", "けってい", h=15, hl=True)
+
     # --- 実績 ---------------------------------------------------------------
     def unlock(self, key):
         if self.cheated or key in self.ach:
@@ -2268,9 +2321,13 @@ class App:
         if self.paused:
             self.update_pause()
             return
-        if (pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_ESCAPE)
-                or pyxel.btnp(pyxel.KEY_R)):
-            # 一時停止。Enter が子どもにはいちばん押しやすい（ESC はふだん使わない）。止めている間はタイムも薬の残り時間も進まない。
+        if self.ladder_ask:
+            self.update_ladder_ask()
+            return
+        if any(pyxel.btnp(k) for k in (pyxel.KEY_X, pyxel.KEY_RETURN, pyxel.KEY_ESCAPE,
+                                       pyxel.KEY_R)):
+            # 一時停止。X（キーボード下の段）が正式。Enter・ESC・START でも開ける。
+            # 止めている間はタイムも薬の残り時間も進まない。
             self.paused = True
             self.pause_cursor = 0
             return
@@ -2304,9 +2361,9 @@ class App:
                 if pyxel.btnp(pyxel.KEY_1 + i):
                     globals()["PEST_LEVEL"] = i
                     self.set_message(f"コウモリ: {PEST_PRESETS[i][0]}", 14)
-        if pyxel.btnp(pyxel.KEY_C):
+        if pyxel.btnp(pyxel.KEY_V):
             self.use_potion()
-        if pyxel.btnp(pyxel.KEY_S):
+        if pyxel.btnp(pyxel.KEY_C) or pyxel.btnp(pyxel.KEY_S):
             self.state = ST_SHOP
             self.shop_cursor = 0
             self.shop_scroll = 0
@@ -2316,8 +2373,7 @@ class App:
                 if any(self.item_kind(it) in new for it in its):
                     self.shop_tab = i
                     break
-        if pyxel.btnp(pyxel.KEY_X):
-            self.try_descend()
+        self.check_ladder_touch()
 
     def handle_mining(self):
         """押した瞬間は必ず1回振る。押しっぱなしの間は毎秒 mining_rate 回まで自動で振る。
@@ -2811,7 +2867,7 @@ class App:
 
     # --- 階層移動 -----------------------------------------------------------
     def spawn_ladder(self, near_x, near_y):
-        """「[X]降りる」の文字が盤面の上端で切れないよう、出現位置を下寄りに限定する。"""
+        """ハシゴの上に出す「そのまま / おりる」の枠が盤面の上端で切れないよう、出現位置を下寄りに限定する。"""
         if self.ladder is not None:
             return
         top = FIELD_TOP + 42
@@ -2825,6 +2881,8 @@ class App:
             pos = (max(20, min(SCREEN_W - 20, int(near_x))),
                    random.randint(top, FIELD_BOTTOM - 20))
         self.ladder = pos
+        # 足もとに出たときは、いったん離れるまで「おりる？」を聞かない
+        self.ladder_snooze = self.near_ladder(22)
         pyxel.play(1, 4)
 
     def try_descend(self):
@@ -3042,7 +3100,7 @@ class App:
         self.shop_scroll = max(0, min(self.shop_scroll, max(0, n - rows)))
         if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN):
             self.buy(items[self.shop_cursor])
-        if pyxel.btnp(pyxel.KEY_S) or pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
+        if any(pyxel.btnp(k) for k in (pyxel.KEY_X, pyxel.KEY_C, pyxel.KEY_S, pyxel.KEY_ESCAPE)):
             self.close_shop()
 
     def close_shop(self):
@@ -3223,6 +3281,8 @@ class App:
         self.draw_bottom_bar()
         if self.state == ST_SHOP:
             self.draw_shop()
+        if self.ladder_ask and self.ladder is not None:
+            self.draw_ladder_ask()
         if self.paused:
             self.draw_pause()
         if self.finale > 0:
@@ -3440,9 +3500,6 @@ class App:
             pyxel.rect(x + 4, y - 10, 2, 20, glow)
             for i in range(5):
                 pyxel.rect(x - 6, y - 9 + i * 4, 12, 1, glow)
-        if math.hypot(self.player.x - x, self.player.y - y) <= 14:
-            last = self.floor_index == len(FLOORS) - 1
-            text_center_shadow(x, y - 24, "[X] 坑道を出る" if last else "[X] 降りる", 11)
 
     # --- 上部の情報帯 -------------------------------------------------------
     def draw_top_bar(self):
@@ -3542,21 +3599,17 @@ class App:
                 text_o_r(SCREEN_W - 4, ROW_INFO, held, 10)
 
         # コマンドは「キー＋ことば」を1つの枠でくくる。どのキーがどの言葉か迷わない
-        cmds = (("Z", "ほる"), ("S", "みせ"), ("C", "くすり"), ("X", "はしご"))
+        cmds = (("Z", "ほる"), ("X", "休む"), ("C", "みせ"), ("V", "くすり"))
         ws = [self.cmd_box_w(k, a) for k, a in cmds]
         gap = (SCREEN_W - 8 - sum(ws)) // (len(cmds) - 1)
         x = 4
         glow = self.shop_has_new()
         for (k, a), w in zip(cmds, ws):
-            hl = glow and k == "S"
+            hl = glow and k == "C"
             self.draw_cmd_box(x, ROW_HINT - 3, k, a, hl=hl)
             if hl and (pyxel.frame_count // 8) % 2 == 0:
                 draw_bang(x + w - 1, ROW_HINT - 3)    # 新しく買えるものがある
             x += w + gap
-        # ひと休み。コマンドの段に入りきらないので、その一段上の右端に置く
-        # （ボスのゲージの段と、メッセージの段のあいだにぴったり収める）
-        rk = "Enter" if not PAD_UI else kn("R")
-        self.draw_cmd_box(SCREEN_W - 4 - self.cmd_box_w(rk, "休む"), ROW_INFO - 17, rk, "休む", h=15)
         if TUNING:
             text_r(SCREEN_W - 4 - p.max_hp * 7 - 6, ROW_HINT,
                    f"[1-5]コウモリ:{PEST_PRESETS[PEST_LEVEL][0]}", 14)
@@ -3726,7 +3779,7 @@ class App:
                 parts.append(f"▼ したに あと{below}こ")
             text_o_center(SCREEN_W // 2, my, "   ".join(parts), 10)
 
-        cmds = (("↑↓←→", "えらぶ"), ("Z", "かう"), ("S", "とじる"))
+        cmds = (("↑↓←→", "えらぶ"), ("Z", "かう"), ("X", "とじる"))
         gap = 6
         total = sum(self.cmd_box_w(k, a) for k, a in cmds) + gap * (len(cmds) - 1)
         x = SCREEN_W // 2 - total // 2
@@ -3752,8 +3805,8 @@ class App:
                 text_o(x + 18, ly, "▶", 10)
             text_o(x + 32, ly, label, 10 if sel else 7)
         text_o_center(SCREEN_W // 2, y + h - 18, "つづきは その階の入口から", 6)
-        cmds = (("↑↓", "えらぶ"), ("Z", "けってい"))
-        gap = 8
+        cmds = (("↑↓", "えらぶ"), ("Z", "けってい"), ("M", "おんがく"))
+        gap = 6
         total = sum(self.cmd_box_w(k, a) for k, a in cmds) + gap * (len(cmds) - 1)
         cx = SCREEN_W // 2 - total // 2
         for k, a in cmds:
@@ -3876,12 +3929,6 @@ class App:
             if rec.get("best_bonus") is not None:
                 text_o_r(SCREEN_W - 4, 4, f"ボーナス {mmss(rec['best_bonus'])}", 6)
 
-        if PAD_UI:
-            text_o_center(cx, 232, "十字キー:うごく  ▼:ほる  ▲:おみせ", 7)
-            text_o_center(cx, 244, "START:ひと休み  BACK:おんがく", 6)
-        else:
-            text_o_center(cx, 232, "矢印:うごく  Z:ほる  S:おみせ  M:BGM", 7)
-            text_o_center(cx, 244, "Enter:ひと休み（中断セーブもここから）", 6)
 
     # --- クリア -------------------------------------------------------------
     # クリア画面は上から順に立ち上げる。全部が同時に出ると結果表であって
