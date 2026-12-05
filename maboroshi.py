@@ -9,7 +9,7 @@
     X ......... ひと休みメニュー（中断してタイトルへ戻れる）／もどる
     C ......... ショップ
     V ......... 怪しい薬を飲む
-    ハシゴ ...... 触ると「そのまま / おりる」を聞く
+    ハシゴ ...... 上に立って Z で降りる（いちばん底だけ確認あり）
     M ......... BGM ON/OFF
     R ......... リスタート（クリア後）
     （キーボードの下の段 Z X C V だけで遊べる。旧キーの S・Enter・ESC も動く）
@@ -1832,7 +1832,7 @@ class App:
         self.pause_cursor = 0
         self.ladder_ask = False      # ハシゴに触って「そのまま / おりる」を聞いている
         self.ladder_cursor = 0
-        self.ladder_snooze = False   # 「そのまま」を選んだら、離れるまで聞かない
+        self.ladder_snooze = False   # 足もとにハシゴが出たときは、離れるまで反応しない
         self.play_frames = 0
         self.clear_page = 0
         self.clear_frames = 0
@@ -2274,16 +2274,22 @@ class App:
         last = self.floor_index == len(FLOORS) - 1
         return ("そのまま", "坑道を出る" if last else "おりる")
 
-    def check_ladder_touch(self):
-        """ハシゴに触ったら聞く。「そのまま」を選んだら、一度離れるまで聞かない。"""
-        if self.ladder_snooze:
-            if not self.near_ladder(22):
-                self.ladder_snooze = False
-            return
-        if self.near_ladder():
+    def ladder_ready(self):
+        return self.near_ladder() and not self.ladder_snooze
+
+    def check_ladder(self):
+        """足もとに出たハシゴは、一度離れるまで反応させない（ボスを砕く連打でうっかり降りない）。"""
+        if self.ladder_snooze and not self.near_ladder(22):
+            self.ladder_snooze = False
+
+    def use_ladder(self):
+        """ふつうの階はすぐ降りる。いちばん底のハシゴはゲームが終わるので、聞いてから。"""
+        if self.floor_index == len(FLOORS) - 1:
             self.ladder_ask = True
-            self.ladder_cursor = 0          # 最初は「そのまま」。掘る連打でうっかり降りない
+            self.ladder_cursor = 0
             pyxel.play(1, 0)
+        else:
+            self.try_descend()
 
     def update_ladder_ask(self):
         self.play_frames += 1      # 聞いている間もタイムは進む（休むとは別）
@@ -2294,12 +2300,9 @@ class App:
             self.ladder_ask = False
             if self.ladder_cursor == 1:
                 self.try_descend()
-            else:
-                self.ladder_snooze = True
             return
         if pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
             self.ladder_ask = False
-            self.ladder_snooze = True
 
     def draw_ladder_ask(self):
         opts = self.ladder_options()
@@ -2408,7 +2411,10 @@ class App:
         if self.phantom_cooldown > 0:
             self.phantom_cooldown -= 1
 
-        self.handle_mining()
+        if self.ladder_ready() and pyxel.btnp(pyxel.KEY_Z):
+            self.use_ladder()       # ハシゴの上で Z を押し直したら降りる（その回は掘らない）
+        else:
+            self.handle_mining()
         self.update_pests()
         self.update_cat()
         self.check_cheat()
@@ -2436,7 +2442,7 @@ class App:
                 if any(self.item_kind(it) in new for it in its):
                     self.shop_tab = i
                     break
-        self.check_ladder_touch()
+        self.check_ladder()
 
     def handle_mining(self):
         """押した瞬間は必ず1回振る。押しっぱなしの間は毎秒 mining_rate 回まで自動で振る。
@@ -3346,6 +3352,11 @@ class App:
             self.draw_shop()
         if self.ladder_ask and self.ladder is not None:
             self.draw_ladder_ask()
+        elif self.state == ST_PLAY and self.ladder is not None and getattr(self, "_ladder_hint", None):
+            x, y = self._ladder_hint
+            act = "坑道を出る" if self.floor_index == len(FLOORS) - 1 else "おりる"
+            w = self.cmd_box_w("Z", act)
+            self.draw_cmd_box(int(x) - w // 2, int(y) - 32, "Z", act, h=15, hl=True)
         if self.paused:
             self.draw_pause()
         if self.finale > 0:
@@ -3551,6 +3562,9 @@ class App:
         text_center_shadow(SCREEN_W // 2, y + 7, "最深部の主を撃破！！", col)
 
     def draw_ladder(self, x, y):
+        self._ladder_hint = None
+        if self.ladder_ready() and not self.ladder_ask:
+            self._ladder_hint = (x, y)          # 「Z おりる」は盤面の上に重ねて、あとで描く
         pyxel.rect(x - 8, y - 13, 16, 26, 0)
         if HAS_SPRITES:
             u, v = SPR_LADDER
