@@ -372,6 +372,50 @@ def draw_ore_icon(kind, cx, cy, scale=1):
     pyxel.pal()
 
 
+#   お話の画面だけで使う、ナポの絵（16x16）。両足とも見えて、右手でピッケルを持つ。
+#   ふちは黒。お話の背景（紺）の上でも輪郭が消えないように。
+NAPO_INTRO_ART = (
+    "......0000......",
+    ".....0eeee0.....",
+    ".....08ee80.....",
+    "...0008888000...",
+    "..0eeeeeeeeee0..",
+    "..0ee8eeee8ee0..",
+    "..0effffffffe0..",
+    "..0efkffffkfe0..",
+    "..0efkffffkfe0..",
+    "..0ef8f88f8fe0..",
+    "...0effffffe0...",
+    "..0f07744770f0..",
+    "...0f777777f0...",
+    "....04444440....",
+    "....07700770....",
+    "....0f0..0f0....",
+)
+NAPO_INTRO_COLS = {"0": 0, "e": 14, "8": 8, "f": 15, "k": 1, "7": 7, "4": 4}
+
+#   お話の画面だけで使う、大きなピッケル（15x19）。まっすぐ立てて持つ。
+#   頭は両はしが下へとがる、ツルハシの形。ふちは描くときに黒でつける。
+BIG_PICK_ART = (
+    "....ddddddd....",
+    "..dd7777777dd..",
+    ".dddddhhhddddd.",
+    "dd....hhh....dd",
+    "d.....hhh.....d",
+) + ("......hh.......",) * 14
+BIG_PICK_COLS = {"d": 13, "7": 7, "h": 4}
+
+
+def draw_outlined_art(art, cols, x, y, scale):
+    """文字で描いた絵を、まわりを黒でふちどってから描く。"""
+    filled = {(i, j) for j, row in enumerate(art) for i, ch in enumerate(row) if ch in cols}
+    for i, j in filled:
+        for oi, oj in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            if (i + oi, j + oj) not in filled:
+                pyxel.rect(x + (i + oi) * scale, y + (j + oj) * scale, scale, scale, 0)
+    draw_pixel_art(art, cols, x, y, scale)
+
+
 #   はじめの お話。1画面だけ。
 INTRO_LINES = ("地面の いちばん下に、", "まぼろしの石が あるらしい。", "",
                "ナポは ピッケルを持って、", "ほりに 行くことにした。")
@@ -2000,19 +2044,16 @@ class App:
                 pyxel.pset(x, y, 7)
             elif (t // 10 + i) % 6 < 3:
                 pyxel.pset(x, y, 5)
-        # 地面と、地下へつづく穴
+        # 地面
         pyxel.rect(0, 112, SCREEN_W, 12, 4)
         pyxel.line(0, 112, SCREEN_W, 112, 9)
-        pyxel.elli(150, 66, 70, 50, 0)
-        pyxel.ellib(150, 66, 70, 50, 5)
-        pyxel.rect(150, 91, 70, 21, 0)
-        # 穴の奥で、まぼろしの石がちらっと光る
-        if (t // 8) % 4 != 0:
-            draw_ore_icon("shard", 185, 88, 1)
-        # ナポ（穴の方を向いて、ピッケルをかつぐ）
-        nb = int(math.sin(t * 0.2) * 2)
-        draw_pickaxe(80 - 12, 56 + nb + 27, 0, -2.0, 1, scale=3)
-        sprite_scaled(*SPR_MINER[0], 16, 80, 56 + nb, 3)
+        self.draw_mine_entrance(t)
+        # ナポ（右の坑道の方を向いて、ピッケルを持つ）
+        nb = int(math.sin(t * 0.2) * 1.5)
+        nx, ny = 34, 64 + nb
+        draw_outlined_art(BIG_PICK_ART, BIG_PICK_COLS, nx + 7 * 3, ny - 18 * 3 + 12 * 3 - 0, 3)
+        draw_pixel_art(NAPO_INTRO_ART, NAPO_INTRO_COLS, nx, ny, 3)
+        draw_outlined_art(("ff",), {"f": 15}, nx + 13 * 3, ny + 11 * 3, 3)   # 柄をにぎる手
 
         bx, by, bw, bh = 8, 132, SCREEN_W - 16, 90
         panel(bx, by, bw, bh, 0, 10, 1)
@@ -2023,6 +2064,44 @@ class App:
             y += 14
         if (t // 15) % 2 == 0:
             text_o_center(SCREEN_W // 2, SCREEN_H - 22, f"[{kn('Z')}] スタート", 10)
+
+    @staticmethod
+    def draw_mine_entrance(t):
+        """お話の右側。岩山に木の枠の坑道があって、中で鉱石が光っている。"""
+        # 岩山（地面より上だけ）
+        pyxel.clip(0, 0, SCREEN_W, 112)
+        pyxel.elli(118, 30, 150, 170, 13)
+        pyxel.ellib(118, 30, 150, 170, 0)
+        for i in range(30):
+            rx, ry = 128 + (i * 37) % 120, 40 + (i * 23) % 70
+            if pyxel.pget(rx, ry) == 13 and pyxel.pget(rx + 4, ry) == 13:
+                pyxel.line(rx, ry, rx + 4, ry, 5)
+                pyxel.line(rx + 1, ry - 1, rx + 3, ry - 1, 7)
+        pyxel.clip()
+        # 坑道の口（中は真っ暗）
+        x0, x1, top = 166, 222, 68
+        pyxel.rect(x0, top, x1 - x0, 112 - top, 0)
+        # 中の鉱石。かわるがわる光る
+        for i, (kind, ox, oy) in enumerate((("gold", 180, 86), ("gem", 207, 80),
+                                            ("silver", 194, 100), ("shard", 210, 102))):
+            draw_ore_icon(kind, ox, oy, 1)
+            if (t // 6 + i * 5) % 20 == 0:
+                pyxel.line(ox + 5, oy - 9, ox + 5, oy - 3, 7)
+                pyxel.line(ox + 2, oy - 6, ox + 8, oy - 6, 7)
+        # 線路が奥へ続く
+        pyxel.line(178, 123, 184, 112, 13)
+        pyxel.line(210, 123, 204, 112, 13)
+        for y in (115, 119, 123):
+            k = (123 - y) * 6 // 11
+            pyxel.line(178 + k - 1, y, 210 - k + 1, y, 4)
+        # 木の枠（柱2本と梁）
+        for px in (x0 - 6, x1):
+            pyxel.rect(px, top - 2, 6, 112 - top + 2, 4)
+            pyxel.rectb(px, top - 2, 6, 112 - top + 2, 0)
+            pyxel.line(px + 1, top - 1, px + 1, 110, 9)
+        pyxel.rect(x0 - 10, top - 9, x1 - x0 + 20, 8, 4)
+        pyxel.rectb(x0 - 10, top - 9, x1 - x0 + 20, 8, 0)
+        pyxel.line(x0 - 9, top - 8, x1 + 8, top - 8, 9)
 
     # --- 中断セーブ ---------------------------------------------------------
     def suspend_snapshot(self):
@@ -2882,11 +2961,11 @@ class App:
             umax = self.upgrade_max(u)
             if lv >= umax:
                 items.append({"type": "upgrade", "key": u["key"], "label": f"{u['name']}（最大）",
-                              "sub": u["desc"], "price": None, "col": 6})
+                              "sub": "", "price": None, "col": 6})
             else:
                 items.append({"type": "upgrade", "key": u["key"],
                               "label": f"{u['name']}  Lv.{lv}/{umax}",
-                              "sub": u["desc"], "price": int(u["base"] * (u["rate"] ** lv)),
+                              "sub": "", "price": int(u["base"] * (u["rate"] ** lv)),
                               "col": 6})
         if self.cat is None:
             items.append({"type": "cat", "label": "ほりほりネコ",
@@ -2910,7 +2989,14 @@ class App:
                               "sub": sub, "price": None if bought else price, "col": 14})
         return items
 
-    SHOP_ROWS = 6                # 本編では、どの売り場もスクロールなしで全部見える数
+    SHOP_ROWS = 6                # 説明つきの売り場で、一度に見える数
+    SHOP_LIST_H = 6 * 27         # 品物リストの高さ
+
+    def shop_layout(self, items):
+        """(一度に見える数, 1行の高さ)。説明のない売り場は1行を低くして、たくさん並べる。"""
+        if any(it["sub"] for it in items):
+            return self.SHOP_ROWS, 27
+        return self.SHOP_LIST_H // 19, 19
     #   お店の売り場。左右で切り替える。売り場が見えていれば、
     #   ピッケルのほかにも買えるものがあると、低学年でも気づける。
     SHOP_TABS = (("ピッケル", ("pickaxe",)), ("つよさ", ("upgrade",)),
@@ -2960,9 +3046,10 @@ class App:
         if pyxel.btnp(pyxel.KEY_UP, 12, 4):
             self.shop_cursor = (self.shop_cursor - 1) % n
         # カーソルが見える位置までリストをスクロールする
+        rows, _ = self.shop_layout(items)
         self.shop_scroll = max(min(self.shop_scroll, self.shop_cursor),
-                               self.shop_cursor - self.SHOP_ROWS + 1)
-        self.shop_scroll = max(0, min(self.shop_scroll, max(0, n - self.SHOP_ROWS)))
+                               self.shop_cursor - rows + 1)
+        self.shop_scroll = max(0, min(self.shop_scroll, max(0, n - rows)))
         if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN):
             self.buy(items[self.shop_cursor])
         if pyxel.btnp(pyxel.KEY_S) or pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
@@ -3601,9 +3688,10 @@ class App:
                 draw_bang(tx + tw - 1, ty)
             tx += tw + gap
 
-        row_h = 27
+        rows, row_h = self.shop_layout(items)
+        tall = row_h > 20
         y = y0 + 58
-        visible = items[self.shop_scroll:self.shop_scroll + self.SHOP_ROWS]
+        visible = items[self.shop_scroll:self.shop_scroll + rows]
         for i, it in enumerate(visible):
             idx = self.shop_scroll + i
             sel = (idx == self.shop_cursor)
@@ -3615,7 +3703,8 @@ class App:
                 pyxel.rectb(bx, by, bw, bh, 10)
                 # 選んでいる行を指す、はねる三角
                 ax = x0 + 6 + (pyxel.frame_count // 8) % 2
-                pyxel.tri(ax, y + 1, ax, y + 9, ax + 5, y + 5, 10)
+                ay = y if tall else y + 1
+                pyxel.tri(ax, ay + 1, ax, ay + 9, ax + 5, ay + 5, 10)
             else:
                 pyxel.rect(bx, by, bw, bh, 0)
                 pyxel.rectb(bx, by, bw, bh, 5)
@@ -3625,18 +3714,20 @@ class App:
             name_col = 13 if sold else (it["col"] if sel else 7)
             if sel and not sold:
                 name_col = 10         # 選択中は青地に映える金色にそろえる
-            text_o(x0 + 15, y - 2, it["label"], name_col, 1 if sel else 0)
-            text(x0 + 15, y + 10, it["sub"], 13 if sold else (7 if sel else 6))
+            ly = y - 2 if tall else y + 1
+            text_o(x0 + 15, ly, it["label"], name_col, 1 if sel else 0)
+            if it["sub"]:
+                text(x0 + 15, y + 10, it["sub"], 13 if sold else (7 if sel else 6))
             if sold:
-                text_o_r(x0 + w - 8, y - 2, "売り切れ", 13)
+                text_o_r(x0 + w - 8, ly, "売り切れ", 13)
             else:
-                text_o_r(x0 + w - 8, y - 2, fmt_ceil(it["price"]), 10 if afford else 14)
+                text_o_r(x0 + w - 8, ly, fmt_ceil(it["price"]), 10 if afford else 14)
             y += row_h
 
         # リストの外に品物が残っているときは、その数を点滅で知らせる（リストには重ねない）
         above = self.shop_scroll
-        below = max(0, n - self.shop_scroll - self.SHOP_ROWS)
-        my = y0 + 58 + self.SHOP_ROWS * row_h - 1
+        below = max(0, n - self.shop_scroll - rows)
+        my = y0 + 58 + self.SHOP_LIST_H - 1
         if (above or below) and blink:
             parts = []
             if above:
@@ -3671,6 +3762,13 @@ class App:
                 text_o(x + 18, ly, "▶", 10)
             text_o(x + 32, ly, label, 10 if sel else 7)
         text_o_center(SCREEN_W // 2, y + h - 18, "つづきは その階の入口から", 6)
+        cmds = (("↑↓", "えらぶ"), ("Z", "けってい"))
+        gap = 8
+        total = sum(self.cmd_box_w(k, a) for k, a in cmds) + gap * (len(cmds) - 1)
+        cx = SCREEN_W // 2 - total // 2
+        for k, a in cmds:
+            self.draw_cmd_box(cx, y + h + 6, k, a, hl=(k == "Z"))
+            cx += self.cmd_box_w(k, a) + gap
 
     def draw_achievements(self):
         """実績の一覧。2列に並べて、取ったものは金色に塗りつぶす。
