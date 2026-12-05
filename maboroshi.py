@@ -311,6 +311,61 @@ ST_TITLE = 0
 ST_PLAY = 1
 ST_SHOP = 2
 ST_CLEAR = 3
+ST_INTRO = 4                   # はじめの お話（まじょの たのみごと）
+
+# --- まじょ ------------------------------------------------------------------
+#   坑道の入口でお店を開いている まじょ。ナポに幻の鉱石を取ってきてと頼み、
+#   掘った鉱石を買い取って、その代わりに道具や薬を売ってくれる。
+WITCH_ART = (
+    "........000.....",
+    ".......02220....",
+    "......022220....",
+    ".....0222220....",
+    "....02222220....",
+    "...0aaaaaaaa0...",
+    ".00222222222200.",
+    "..0hhffffffhh0..",
+    "..0hf11ff11fh0..",
+    "..0hfppffppfh0..",
+    "..0hhff88ffhh0..",
+    "..0h00ffff00h0..",
+    "...02222222220..",
+    "..02222aa22220..",
+    "..022222222220..",
+    "...0000000000...",
+)
+WITCH_COLS = {"0": 0, "2": 2, "a": 10, "h": 9, "f": 15, "1": 1, "p": 14, "8": 8}
+
+
+def draw_pixel_art(art, cols, x, y, scale=1, flip=False):
+    """文字で描いた絵を、scale 倍で描く。"""
+    w = len(art[0])
+    for j, row in enumerate(art):
+        for i, ch in enumerate(row):
+            c = cols.get(ch)
+            if c is None:
+                continue
+            px = (w - 1 - i) if flip else i
+            if scale == 1:
+                pyxel.pset(x + px, y + j, c)
+            else:
+                pyxel.rect(x + px * scale, y + j * scale, scale, scale, c)
+
+
+#   はじめの お話。(話す人, 行...)。話す人が None なら地の文。
+INTRO_PAGES = (
+    (None, ("ナポの町の はずれに、", "ふしぎな坑道が ある。", "",
+            "その入口で、小さなお店を", "ひらいている まじょが いた。")),
+    ("まじょ", ("あら、ナポちゃん。", "いいところに 来たわ。", "",
+              "ちょっと たのみごとを", "きいてくれない？")),
+    ("まじょ", ("この坑道の いちばん奥には、", "『幻の鉱石』が 眠っているの。", "",
+              "わたしの とっておきの薬に、", "どうしても いるのよ。")),
+    ("まじょ", ("掘った鉱石は、ぜんぶ わたしが", "お金に かえてあげる。", "",
+              "そのお金で、わたしのお店で", "ピッケルや 道具を そろえてね。")),
+    ("まじょ", ("階ごとに いる ボスを たおせば、", "下へのハシゴが 見つかるわ。", "",
+              "めざすは B5F。", "たのんだわよ！")),
+    ("ナポ", ("まかせて！", "", "", "ナポは ピッケルを かついで、", "坑道へ 向かった。")),
+)
 
 # --- 本編の終わり -------------------------------------------------------------
 #   B5 をクリアした時点が、大多数のプレイヤーにとっての本編の終わり。
@@ -635,6 +690,57 @@ def sprite_scaled(u, v, size, cx, top, scale, flip=1):
     # 拡大は画像の中心基準なので、上端が top に来るよう下へずらして置く
     pyxel.blt(cx - size // 2, top + size * (scale - 1) // 2, 0, u, v, size * flip, size,
               COLKEY, scale=scale)
+
+
+def _line_px(x0, y0, x1, y1, col, scale=1):
+    """scale 倍のドットで線を引く（拡大表示のピッケル用）。"""
+    n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / scale + 0.5))
+    for i in range(n + 1):
+        t = i / n
+        x = round((x0 + (x1 - x0) * t) / scale) * scale
+        y = round((y0 + (y1 - y0) * t) / scale) * scale
+        if scale == 1:
+            pyxel.pset(x, y, col)
+        else:
+            pyxel.rect(x, y, scale, scale, col)
+
+
+#   ピッケルの構え。swing の残りフレーム -> 柄の角度（0=前、マイナス=上）
+#   ふだんは肩にかついで、振るたびに 振り上げ→振り下ろし。
+PICK_POSE = {0: -1.15, 4: -1.65, 3: -0.5, 2: 0.5, 1: 0.5}
+
+
+def draw_pickaxe(hx, hy, tier, ang, face, scale=1):
+    """手もと (hx, hy) から ang の向きにピッケルを描く。
+    買い替えるほど 頭が大きく、太く、色も強くなる。"""
+    pk = PICKAXES[tier]
+    s = scale
+    L = 9 * s
+    dx, dy = math.cos(ang) * face, math.sin(ang)
+    ex, ey = hx + dx * L, hy + dy * L
+    px, py = -dy, dx                         # 柄に直角な向き（頭の向き）
+    half = (2 + min(tier, 6) // 2) * s       # 頭の長さ: 木2 … 幻以降5
+    thick = 2 if tier >= 3 else 1
+    # 頭の両端は少し手もと側に曲げて、ツルハシらしい弧にする
+    a = (ex + px * half - dx * s, ey + py * half - dy * s)
+    b = (ex - px * half - dx * s, ey - py * half - dy * s)
+    head = 9 if pk["col"] == 4 else pk["col"]   # 木の頭は柄より明るく
+    # 頭だけ黒くふちどる（どの床の上でも形が見えるように）
+    for ox, oy in ((-s, 0), (s, 0), (0, -s), (0, s)):
+        _line_px(a[0] + ox, a[1] + oy, ex + ox, ey + oy, 0, s)
+        _line_px(b[0] + ox, b[1] + oy, ex + ox, ey + oy, 0, s)
+    _line_px(hx, hy, ex, ey, 15, s)           # 柄（明るい木の色）
+    for k in range(thick):
+        o = k * s
+        _line_px(a[0] - dx * o, a[1] - dy * o, ex - dx * o, ey - dy * o, head, s)
+        _line_px(b[0] - dx * o, b[1] - dy * o, ex - dx * o, ey - dy * o, head, s)
+    if tier >= 2:
+        # 刃先のハイライト
+        _line_px(a[0], a[1], a[0], a[1], 7, s)
+    if tier >= 4 and (pyxel.frame_count // 6) % 5 == 0:
+        # ダイヤ以上は、ときどき刃先がきらっと光る
+        for ox, oy in ((-s, 0), (s, 0), (0, -s), (0, s)):
+            _line_px(a[0] + ox * 2, a[1] + oy * 2, a[0] + ox * 2, a[1] + oy * 2, 7, s)
 
 
 def _fmt_scaled(n, div):
@@ -1597,14 +1703,9 @@ class Player:
             pyxel.pset(x + self.face, y - 6, 7)
             pyxel.rect(x - 3, y + 4, 2, 2, 1)
             pyxel.rect(x + 1, y + 4, 2, 2, 1)
-        px = x + self.face * 5
-        if self.swing > 0:
-            head_x, head_y = px + self.face * 3, y - 1
-        else:
-            head_x, head_y = px + self.face * 1, y - 7
-        pyxel.line(px, y - 1, head_x, head_y, 4)
-        pyxel.pset(head_x, head_y, PICKAXES[self.pickaxe]["col"])
-        pyxel.pset(head_x + self.face, head_y, PICKAXES[self.pickaxe]["col"])
+        # 手に持ったピッケル。向いている側に出して、振るたびに上下させる
+        draw_pickaxe(x + self.face * 5, y + 1, self.pickaxe,
+                     PICK_POSE.get(self.swing, PICK_POSE[0]), self.face)
 
 
 # ==============================================================================
@@ -1744,6 +1845,8 @@ class App:
             self.update_shop()
         elif self.state == ST_CLEAR:
             self.update_clear()
+        elif self.state == ST_INTRO:
+            self.update_intro()
 
         if self.fanfare > 0:
             self.fanfare -= 1
@@ -1834,14 +1937,71 @@ class App:
             if opts[self.title_cursor] == "resume" and self.resume(self.suspend_data):
                 return
             self.reset()
-            self.state = ST_PLAY
-            self.start_bgm()
-            pause_key = "ESC" if not PAD_UI else kn("R")
-            self.set_message(f"{pause_key} で ひと休み・中断セーブ", 6)
-            self.message_timer = 150
+            self.state = ST_INTRO
+            self.intro_page = 0
+            pyxel.play(1, 4)
             return
         if pyxel.btnp(pyxel.KEY_ESCAPE) and not IS_WEB:
             pyxel.quit()
+
+    # --- はじめの お話 -----------------------------------------------------
+    def update_intro(self):
+        if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_SPACE):
+            self.intro_page += 1
+            pyxel.play(1, 0)
+            if self.intro_page >= len(INTRO_PAGES):
+                self.start_play()
+            return
+        if pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
+            self.start_play()
+
+    def start_play(self):
+        """お話のあと、坑道に入る。タイムはここから数える。"""
+        self.state = ST_PLAY
+        self.start_bgm()
+        pause_key = "ESC" if not PAD_UI else kn("R")
+        self.set_message(f"{pause_key} で ひと休み・中断セーブ", 6)
+        self.message_timer = 150
+
+    def draw_intro(self):
+        t = pyxel.frame_count
+        pyxel.cls(1)
+        for i in range(40):
+            x, y = (i * 83 + 11) % SCREEN_W, (i * 47 + 9) % 120
+            if (t // 10 + i) % 6 == 0:
+                pyxel.pset(x, y, 7)
+            elif (t // 10 + i) % 6 < 3:
+                pyxel.pset(x, y, 5)
+        # 地面と坑道の入口
+        pyxel.rect(0, 112, SCREEN_W, 12, 4)
+        pyxel.line(0, 112, SCREEN_W, 112, 9)
+        pyxel.elli(150, 66, 70, 50, 0)
+        pyxel.ellib(150, 66, 70, 50, 5)
+        pyxel.rect(150, 91, 70, 21, 0)
+        # まじょ（左）とナポ（右）。話している方だけ、ふわっと上下する
+        who = INTRO_PAGES[min(self.intro_page, len(INTRO_PAGES) - 1)][0]
+        wb = int(math.sin(t * 0.15) * 2) if who == "まじょ" else 0
+        nb = int(math.sin(t * 0.2) * 2) if who == "ナポ" else 0
+        draw_pixel_art(WITCH_ART, WITCH_COLS, 30, 48 + wb, 4)
+        draw_pickaxe(196 + 12, 64 + nb + 27, 0, -2.0, -1, scale=3)   # 背中にかついだピッケル
+        sprite_scaled(*SPR_MINER[0], 16, 196, 64 + nb, 3, flip=-1)
+
+        # 台詞の枠
+        page = INTRO_PAGES[min(self.intro_page, len(INTRO_PAGES) - 1)]
+        bx, by, bw, bh = 8, 128, SCREEN_W - 16, 100
+        panel(bx, by, bw, bh, 0, 10 if page[0] else 5, 1)
+        y = by + 8
+        if page[0]:
+            text_o(bx + 8, y, page[0], 14 if page[0] == "まじょ" else 11)
+            y += 16
+        for line in page[1]:
+            if line:
+                text_o(bx + 12, y, line, 7)
+            y += 14
+        if (t // 15) % 2 == 0:
+            text_o_r(bx + bw - 8, by + bh - 16, f"[{kn('Z')}] つぎへ", 10)
+        text_o(bx, SCREEN_H - 16, f"[{kn('X')}] とばす", 6)
+        text_o_r(SCREEN_W - 8, SCREEN_H - 16, f"{self.intro_page + 1} / {len(INTRO_PAGES)}", 6)
 
     # --- 中断セーブ ---------------------------------------------------------
     def suspend_snapshot(self):
@@ -2899,6 +3059,9 @@ class App:
         if self.state == ST_TITLE:
             self.draw_title()
             return
+        if self.state == ST_INTRO:
+            self.draw_intro()
+            return
         if self.state == ST_CLEAR:
             self.draw_clear()
             self.draw_toast()
@@ -3333,38 +3496,45 @@ class App:
         pyxel.circ(coin_x + 4, y0 + 8, 3, 10)
         pyxel.pset(coin_x + 3, y0 + 6, 7)
 
+        # まじょの顔と、この階でのひとこと
+        draw_pixel_art(WITCH_ART, WITCH_COLS, x0 + 5, y0 + 17)
         line = FLOORS[self.floor_index]["witch"]
-        while text_w(line) > w - 10 and len(line) > 4:   # 長すぎる台詞は詰める
+        while text_w(line) > w - 30 and len(line) > 4:   # 長すぎる台詞は詰める
             line = line[:-2] + "…"
-        text_o(x0 + 6, y0 + 19, line, 14)
+        text_o(x0 + 25, y0 + 20, line, 14)
 
-        row_h = 30
-        y = y0 + 34
+        row_h = 32
+        y = y0 + 39
         visible = items[self.shop_scroll:self.shop_scroll + self.SHOP_ROWS]
         list_top = y
         for i, it in enumerate(visible):
             idx = self.shop_scroll + i
             sel = (idx == self.shop_cursor)
+            # 品物ごとに枠で囲む。名前と説明がどの品物のものか、ひと目で分かるように
+            bx, by, bw, bh = x0 + 4, y - 3, w - 11, row_h - 3
             if sel:
-                pyxel.rect(x0 + 3, y - 4, w - 6, row_h - 1, 5)
-                pyxel.rectb(x0 + 3, y - 4, w - 6, row_h - 1, 12)
-                pyxel.line(x0 + 4, y - 3, x0 + w - 5, y - 3, 6)
+                pyxel.rect(bx, by, bw, bh, 5)
+                pyxel.rectb(bx - 1, by - 1, bw + 2, bh + 2, 10)
+                pyxel.rectb(bx, by, bw, bh, 10)
                 # 選んでいる行を指す、はねる三角
                 ax = x0 + 6 + (pyxel.frame_count // 8) % 2
                 pyxel.tri(ax, y + 1, ax, y + 9, ax + 5, y + 5, 10)
+            else:
+                pyxel.rect(bx, by, bw, bh, 0)
+                pyxel.rectb(bx, by, bw, bh, 5)
 
             sold = it["price"] is None
             afford = (not sold) and p.gold >= it["price"]
             name_col = 13 if sold else (it["col"] if sel else 7)
             if sel and not sold:
                 name_col = 10         # 選択中は青地に映える金色にそろえる
-            text_o(x0 + 15, y, it["label"], name_col, 1 if sel else 0)
+            text_o(x0 + 15, y - 1, it["label"], name_col, 1 if sel else 0)
             text(x0 + 15, y + 13, it["sub"], 13 if sold else (7 if sel else 6))
 
             if sold:
-                text_o_r(x0 + w - 8, y, "売り切れ", 13)
+                text_o_r(x0 + w - 11, y - 1, "売り切れ", 13)
             else:
-                text_o_r(x0 + w - 8, y, fmt_ceil(it["price"]), 10 if afford else 14)
+                text_o_r(x0 + w - 11, y - 1, fmt_ceil(it["price"]), 10 if afford else 14)
             y += row_h
 
         # 画面外にまだ品物があることを、点滅する三角で知らせる
@@ -3384,8 +3554,13 @@ class App:
             pyxel.rect(x0 + w - 3, track_y, 2, track_h, 1)
             pyxel.rect(x0 + w - 3, bar_y, 2, bar_h, 13)
 
-        pairs = (("↑↓", "えらぶ"), ("Z", "かう"), ("S", "とじる"))
-        self.draw_key_hints(SCREEN_W // 2 - self.key_hints_w(pairs) // 2, y0 + h - 18, pairs)
+        cmds = (("↑↓", "えらぶ"), ("Z", "かう"), ("S", "とじる"))
+        gap = 6
+        total = sum(self.cmd_box_w(k, a) for k, a in cmds) + gap * (len(cmds) - 1)
+        x = SCREEN_W // 2 - total // 2
+        for k, a in cmds:
+            self.draw_cmd_box(x, y0 + h - 20, k, a)
+            x += self.cmd_box_w(k, a) + gap
 
     # --- タイトル -----------------------------------------------------------
     def draw_pause(self):
@@ -3544,7 +3719,7 @@ class App:
         col = 10 if (pyxel.frame_count // 8) % 2 == 0 else 7
         big_h = (FONT_H + 3) * 2
 
-        head1, head2, sub = "ナポは幻の鉱石を", "手に入れた！", "これでお菓子が食べほうだい！"
+        head1, head2, sub = "ナポは幻の鉱石を", "手に入れた！", "まじょも 大よろこび！"
         if self.deep_end:
             head1, head2 = "ナポは坑道の底まで", "掘りきった！"
             sub = "お金持ちすぎて ポケットがパンパン！"
@@ -3629,8 +3804,8 @@ class App:
                 "ナポは大きな袋に詰めこんで、",
                 "鼻歌まじりで地上へのぼった。",
                 "",
-                "町じゅうの みんなに",
-                "お菓子をふるまった。",
+                "まじょは 目を まんまるにした。",
+                "「ほんとうに 掘ってきたの！？」",
             ]
             if self.completed:
                 lines += ["", "バッジ３つ、ちゃんと持って帰った。"]
@@ -3650,13 +3825,16 @@ class App:
                 "",
                 "気がすむまで ほりほりしよう。",
                 "",
-                "ナポは つるはしを握り直した。",
+                "ナポは ピッケルを握り直した。",
             ]
         for i, s in enumerate(lines):
             if s:
                 text_o(22, 50 + i * 15, s, 10 if i == len(lines) - 1 else 7)
 
         hop = abs(int(math.sin(pyxel.frame_count * 0.2) * 5))
+        if self.deep_end:
+            # おどろく まじょ（ナポのとなり）
+            draw_pixel_art(WITCH_ART, WITCH_COLS, 172, 176, 2)
         sprite_scaled(*SPR_MINER[1], 16, 226, 176 - hop, 2)
         if (pyxel.frame_count // 15) % 2 == 0:
             if self.deep_end:
