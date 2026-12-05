@@ -394,17 +394,6 @@ NAPO_INTRO_ART = (
 )
 NAPO_INTRO_COLS = {"0": 0, "e": 14, "8": 8, "f": 15, "k": 1, "7": 7, "4": 4}
 
-#   お話の画面だけで使う、大きなピッケル（15x19）。まっすぐ立てて持つ。
-#   頭は両はしが下へとがる、ツルハシの形。ふちは描くときに黒でつける。
-BIG_PICK_ART = (
-    "....ddddddd....",
-    "..dd7777777dd..",
-    ".dddddhhhddddd.",
-    "dd....hhh....dd",
-    "d.....hhh.....d",
-) + ("......hh.......",) * 14
-BIG_PICK_COLS = {"d": 13, "7": 7, "h": 4}
-
 
 def draw_outlined_art(art, cols, x, y, scale):
     """文字で描いた絵を、まわりを黒でふちどってから描く。"""
@@ -2051,7 +2040,8 @@ class App:
         # ナポ（右の坑道の方を向いて、ピッケルを持つ）
         nb = int(math.sin(t * 0.2) * 1.5)
         nx, ny = 34, 64 + nb
-        draw_outlined_art(BIG_PICK_ART, BIG_PICK_COLS, nx + 7 * 3, ny - 18 * 3 + 12 * 3 - 0, 3)
+        # ピッケルは本編と同じ絵（はじめの木のピッケル）を、手もとから上へ立てて持つ
+        draw_pickaxe(nx + 13 * 3 + 1, ny + 11 * 3 + 1, 0, -1.4, 1, scale=3)
         draw_pixel_art(NAPO_INTRO_ART, NAPO_INTRO_COLS, nx, ny, 3)
         draw_outlined_art(("ff",), {"f": 15}, nx + 13 * 3, ny + 11 * 3, 3)   # 柄をにぎる手
 
@@ -3852,7 +3842,7 @@ class App:
         swing = {48: 4, 49: 4, 50: 3, 51: 3, 52: 2, 53: 2, 54: 2, 55: 1}.get(phase, 0)
         top = 114 + bob
         sprite_scaled(*SPR_MINER[1 if swing else 0], 16, cx, top, 4)
-        draw_pickaxe(cx + 20, top + 40, 4, PICK_POSE[swing], 1, scale=4)
+        draw_pickaxe(cx + 20, top + 40, 5, PICK_POSE[swing], 1, scale=4)   # 背景に負けない、まぼろしのピッケル
 
         # タイトル。金とピンクのふち取り、波うつ
         wave = int(math.sin(t * 0.08) * 2)
