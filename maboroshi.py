@@ -1948,8 +1948,9 @@ class App:
         self.ach = set(self.record.get("ach", []))
         self.migrate_record()
         self.title_cursor = 0
-        self.title_view = None      # "ach" のとき実績一覧を出す
+        self.title_view = None      # "ach" のとき実績一覧、"erase1"/"erase2" のときデータ消去の確認
         self.ach_cursor = 0
+        self.erase_cursor = 0
 
     def migrate_record(self):
         """実績ができる前の記録から、取れていたはずの実績を黙って埋める。"""
@@ -1974,11 +1975,68 @@ class App:
             store_save("record", self.record)
 
     def title_options(self):
-        if self.suspend_data:
-            return ("resume", "new", "ach")
-        return ("new", "ach")
+        opts = ("resume", "new", "ach") if self.suspend_data else ("new", "ach")
+        if self.suspend_data or self.record:
+            opts += ("erase",)       # 教室のPCで「最初から」遊びたい子のため。消すものがあるときだけ
+        return opts
+
+    def update_erase(self):
+        """データ消去の確認。2回「けす」を選んだときだけ消す。最初のカーソルは「やめる」。"""
+        if pyxel.btnp(pyxel.KEY_DOWN) or pyxel.btnp(pyxel.KEY_UP):
+            self.erase_cursor ^= 1
+            pyxel.play(1, 0)
+        if pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
+            self.title_view = None
+            return
+        if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN):
+            if self.erase_cursor == 0:
+                self.title_view = None
+            elif self.title_view == "erase1":
+                self.title_view = "erase2"
+                self.erase_cursor = 0
+                pyxel.play(1, 0)
+            else:
+                store_delete("suspend")
+                store_delete("record")
+                self.load_title_saves()
+                self.title_msg = 120
+                pyxel.play(1, 4)
+
+    def draw_erase(self):
+        pyxel.dither(0.6)
+        pyxel.rect(0, 0, SCREEN_W, SCREEN_H, 0)
+        pyxel.dither(1.0)
+        w, h = 216, 124
+        x, y = (SCREEN_W - w) // 2, 64
+        first = self.title_view == "erase1"
+        panel(x, y, w, h, 1, 8, 5)
+        if first:
+            lines = ("すべてのデータを けして、", "はじめの状態に もどしますか？")
+        else:
+            lines = ("ほんとうに けしていい？", "記録・じっせき・中断セーブが", "ぜんぶ きえて もどせません。")
+        for i, ln in enumerate(lines):
+            text_o_center(SCREEN_W // 2, y + 10 + i * 14, ln, 7 if i == 0 else 6)
+        opts = ("やめる", "けす" if first else "ぜんぶ けす")
+        for i, label in enumerate(opts):
+            ly = y + 62 + i * 18
+            sel = i == self.erase_cursor
+            if sel:
+                pyxel.rect(x + 40, ly - 3, w - 80, FONT_H + 5, 5)
+                text_o(x + 48, ly, "▶", 10)
+            text_o(x + 64, ly, label, (8 if i == 1 else 10) if sel else 7)
+        cmds = (("↑↓", "えらぶ"), ("Z", "けってい"))
+        total = sum(self.cmd_box_w(k, a) for k, a in cmds) + 8
+        cx = SCREEN_W // 2 - total // 2
+        for k, a in cmds:
+            self.draw_cmd_box(cx, y + h + 6, k, a)
+            cx += self.cmd_box_w(k, a) + 8
 
     def update_title(self):
+        if getattr(self, "title_msg", 0) > 0:
+            self.title_msg -= 1
+        if self.title_view in ("erase1", "erase2"):
+            self.update_erase()
+            return
         if self.title_view == "ach":
             n = len(ACHIEVEMENTS)
             c = self.ach_cursor
@@ -2003,6 +2061,11 @@ class App:
             if opts[self.title_cursor] == "ach":
                 self.title_view = "ach"
                 pyxel.play(1, 4)
+                return
+            if opts[self.title_cursor] == "erase":
+                self.title_view = "erase1"
+                self.erase_cursor = 0
+                pyxel.play(1, 0)
                 return
             if opts[self.title_cursor] == "resume" and self.resume(self.suspend_data):
                 return
@@ -3906,13 +3969,14 @@ class App:
             self.draw_achievements()
             return
         opts = self.title_options()
+        big = [k for k in opts if k != "erase"]
         labels = {"resume": "つづきから",
                   "new": "はじめから" if "resume" in opts else "スタート",
                   "ach": f"じっせき {len(self.ach)}/{len(ACHIEVEMENTS)}"}
         bw = 132
-        bh = 17 if len(opts) == 2 else 15
-        top = 186 if len(opts) == 2 else 178
-        for i, key in enumerate(opts):
+        bh = 17 if len(big) == 2 else 15
+        top = 186 if len(big) == 2 else 178
+        for i, key in enumerate(big):
             bx, by = cx - bw // 2, top + i * (bh + 3)
             sel = i == self.title_cursor
             press = 1 if sel and (t // 15) % 2 == 0 else 0
@@ -3922,6 +3986,20 @@ class App:
             pyxel.line(bx + 1, by + 1 + press, bx + bw - 2, by + 1 + press, 7)
             label = labels[key] + (f"  [{kn('Z')}]" if sel else "")
             text_center(cx, by + (bh - FONT_H) // 2 + press, label, 1)
+
+        # データを消すボタン。目立たないよう、右下に小さく
+        if "erase" in opts:
+            sel = self.title_cursor == len(opts) - 1
+            lab = "データをけす" + (f" [{kn('Z')}]" if sel else "")
+            ew = text_w(lab) + 8
+            ex, ey = SCREEN_W - 4 - ew, SCREEN_H - 17
+            pyxel.rect(ex, ey, ew, 13, 5 if sel else 1)
+            pyxel.rectb(ex, ey, ew, 13, 10 if sel else 5)
+            text(ex + 4, ey + 1, lab, 10 if sel else 6)
+        if getattr(self, "title_msg", 0) > 0:
+            text_o_center(cx, SCREEN_H - 15, "データを けしました", 10)
+        if self.title_view in ("erase1", "erase2"):
+            self.draw_erase()
 
         rec = self.record
         if rec.get("best_rank"):
