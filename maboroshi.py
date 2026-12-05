@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 ================================================================================
-  幻鉱 -MABOROSHI-   採掘クリッカー  (Pyxel)
+  ほりほりナポ   採掘クリッカー  (Pyxel)
 ================================================================================
   操作:
     矢印キー ... 移動
@@ -352,20 +352,29 @@ def draw_pixel_art(art, cols, x, y, scale=1, flip=False):
                 pyxel.rect(x + px * scale, y + j * scale, scale, scale, c)
 
 
-#   はじめの お話。(話す人, 行...)。話す人が None なら地の文。
-INTRO_PAGES = (
-    (None, ("ナポの町の はずれに、", "ふしぎな坑道が ある。", "",
-            "その入口で、小さなお店を", "ひらいている まじょが いた。")),
-    ("まじょ", ("あら、ナポちゃん。", "いいところに 来たわ。", "",
-              "ちょっと たのみごとを", "きいてくれない？")),
-    ("まじょ", ("この坑道の いちばん奥には、", "『幻の鉱石』が 眠っているの。", "",
-              "わたしの とっておきの薬に、", "どうしても いるのよ。")),
-    ("まじょ", ("掘った鉱石は、ぜんぶ わたしが", "お金に かえてあげる。", "",
-              "そのお金で、わたしのお店で", "ピッケルや 道具を そろえてね。")),
-    ("まじょ", ("階ごとに いる ボスを たおせば、", "下へのハシゴが 見つかるわ。", "",
-              "めざすは B5F。", "たのんだわよ！")),
-    ("ナポ", ("まかせて！", "", "", "ナポは ピッケルを かついで、", "坑道へ 向かった。")),
-)
+def draw_ore_icon(kind, cx, cy, scale=1):
+    """鉱石の絵を (cx, cy) を中心に描く（タイトルやお話の飾り用）。"""
+    if not HAS_SPRITES:
+        t = ORE_TYPES[kind]
+        pyxel.circ(cx, cy, 6 * scale, 0)
+        pyxel.circ(cx, cy, 5 * scale, t["col"])
+        return
+    if kind in SPR_ORE:
+        u, v = SPR_ORE[kind]
+        remap = {}
+    else:
+        base, remap = SPR_ORE_RECOLOR[kind]
+        u, v = SPR_ORE[base]
+        pyxel.circ(cx, cy, 9 * scale, 0)
+    for a, b in remap.items():
+        pyxel.pal(a, b)
+    pyxel.blt(cx - 8, cy - 8, 0, u, v, 16, 16, COLKEY, scale=scale)
+    pyxel.pal()
+
+
+#   はじめの お話。1画面だけ。
+INTRO_LINES = ("地面の いちばん下に、", "まぼろしの石が あるらしい。", "",
+               "ナポは ピッケルを持って、", "ほりに 行くことにした。")
 
 # --- 本編の終わり -------------------------------------------------------------
 #   B5 をクリアした時点が、大多数のプレイヤーにとっての本編の終わり。
@@ -465,7 +474,7 @@ def store_delete(name):
 #   裏技を使った回は、どの実績も解除しない。
 ACHIEVEMENTS = [
     ("first_boss", "はじめの一撃", "B1F のボスを砕く", False),
-    ("clear", "幻を手に入れた", "B5F の幻の鉱床を砕く（クリア）", False),
+    ("clear", "まぼろしの石", "B5F のまぼろしの岩を砕く（クリア）", False),
     ("rank_c", "見習い卒業", "Cランク以上でクリア", False),
     ("rank_b", "一人前のナポ", "Bランク以上でクリア", False),
     ("rank_a", "熟練のほりほり", "Aランク以上でクリア", False),
@@ -659,7 +668,7 @@ def panel(x, y, w, h, fill=1, edge=0, hi=5):
 
 
 def key_cap_w(key):
-    if PAD_UI and (key in PAD_DOT or key == "↑↓"):
+    if PAD_UI and (key in PAD_DOT or key in ("↑↓", "↑↓←→")):
         return 15
     return text_w(key) + 7
 
@@ -668,10 +677,10 @@ def key_cap(x, y, key, col=10, lit=7):
     """キーの絵柄。金色の四角に濃紺の文字。押せるキーだと一目で分かる。
     パッドで遊んでいるときは、丸ボタン4つの並びを描いて、押す場所だけ金色に光らせる。"""
     w = key_cap_w(key)
-    if PAD_UI and (key in PAD_DOT or key == "↑↓"):
+    if PAD_UI and (key in PAD_DOT or key in ("↑↓", "↑↓←→")):
         pyxel.rect(x, y, w, 13, 1)
         pyxel.rectb(x, y, w, 13, 5)
-        if key == "↑↓":
+        if key in ("↑↓", "↑↓←→"):
             pyxel.rect(x + 6, y + 2, 3, 9, 10)       # 十字キー
             pyxel.rect(x + 3, y + 5, 9, 3, 10)
             return w
@@ -692,55 +701,76 @@ def sprite_scaled(u, v, size, cx, top, scale, flip=1):
               COLKEY, scale=scale)
 
 
-def _line_px(x0, y0, x1, y1, col, scale=1):
-    """scale 倍のドットで線を引く（拡大表示のピッケル用）。"""
-    n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / scale + 0.5))
-    for i in range(n + 1):
-        t = i / n
-        x = round((x0 + (x1 - x0) * t) / scale) * scale
-        y = round((y0 + (y1 - y0) * t) / scale) * scale
-        if scale == 1:
-            pyxel.pset(x, y, col)
-        else:
-            pyxel.rect(x, y, scale, scale, col)
-
-
 #   ピッケルの構え。swing の残りフレーム -> 柄の角度（0=前、マイナス=上）
 #   ふだんは肩にかついで、振るたびに 振り上げ→振り下ろし。
 PICK_POSE = {0: -1.15, 4: -1.65, 3: -0.5, 2: 0.5, 1: 0.5}
 
 
-def draw_pickaxe(hx, hy, tier, ang, face, scale=1):
-    """手もと (hx, hy) から ang の向きにピッケルを描く。
-    買い替えるほど 頭が大きく、太く、色も強くなる。"""
+def draw_bang(x, y):
+    """赤い丸に白い「！」の小さな印（買えるものがある、の合図）。"""
+    pyxel.circ(x, y, 4, 8)
+    pyxel.circb(x, y, 4, 0)
+    pyxel.line(x, y - 2, x, y + 1, 7)
+    pyxel.pset(x, y + 3, 7)
+
+
+PICK_BANK = 2          # 拡大表示のピッケルを描いておく画像バンク（リソースでは未使用）
+PICK_KEY = 11          # その透明色。ピッケルには使っていない色
+
+
+def _pickaxe_pixels(pset, hx, hy, tier, ang, face):
+    """ピッケルを1倍のドットで描く。pset(x, y, 色) に描き先を渡す。"""
     pk = PICKAXES[tier]
-    s = scale
-    L = 9 * s
     dx, dy = math.cos(ang) * face, math.sin(ang)
-    ex, ey = hx + dx * L, hy + dy * L
+    ex, ey = hx + dx * 9, hy + dy * 9
     px, py = -dy, dx                         # 柄に直角な向き（頭の向き）
-    half = (2 + min(tier, 6) // 2) * s       # 頭の長さ: 木2 … 幻以降5
+    half = 2 + min(tier, 6) // 2             # 頭の長さ: 木2 … まぼろし以降5
     thick = 2 if tier >= 3 else 1
     # 頭の両端は少し手もと側に曲げて、ツルハシらしい弧にする
-    a = (ex + px * half - dx * s, ey + py * half - dy * s)
-    b = (ex - px * half - dx * s, ey - py * half - dy * s)
-    head = 9 if pk["col"] == 4 else pk["col"]   # 木の頭は柄より明るく
-    # 頭だけ黒くふちどる（どの床の上でも形が見えるように）
-    for ox, oy in ((-s, 0), (s, 0), (0, -s), (0, s)):
-        _line_px(a[0] + ox, a[1] + oy, ex + ox, ey + oy, 0, s)
-        _line_px(b[0] + ox, b[1] + oy, ex + ox, ey + oy, 0, s)
-    _line_px(hx, hy, ex, ey, 15, s)           # 柄（明るい木の色）
-    for k in range(thick):
-        o = k * s
-        _line_px(a[0] - dx * o, a[1] - dy * o, ex - dx * o, ey - dy * o, head, s)
-        _line_px(b[0] - dx * o, b[1] - dy * o, ex - dx * o, ey - dy * o, head, s)
+    a = (ex + px * half - dx, ey + py * half - dy)
+    b = (ex - px * half - dx, ey - py * half - dy)
+    head_col = 9 if pk["col"] == 4 else pk["col"]   # 木の頭は柄より明るく
+
+    def line_px(x0, y0, x1, y1):
+        n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) + 0.5))
+        return {(round(x0 + (x1 - x0) * i / n), round(y0 + (y1 - y0) * i / n))
+                for i in range(n + 1)}
+
+    handle = line_px(hx, hy, ex, ey)
+    head = line_px(*a, ex, ey) | line_px(*b, ex, ey)
+    if thick > 1:
+        # 太くするときは、柄の側へ1ドット（縦か横）ずらして重ねる。斜めにずらすと穴があく
+        sx, sy = ((-1 if dx > 0 else 1), 0) if abs(dx) >= abs(dy) else (0, (-1 if dy > 0 else 1))
+        head |= {(x + sx, y + sy) for x, y in head}
+    # 頭のまわりだけ黒くふちどる（どの床の上でも形が見えるように）
+    outline = {(x + ox, y + oy) for x, y in head
+               for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1))} - head - handle
+    for x, y in outline:
+        pset(x, y, 0)
+    for x, y in handle - head:
+        pset(x, y, 15)                       # 柄（明るい木の色）
+    for x, y in head:
+        pset(x, y, head_col)
     if tier >= 2:
-        # 刃先のハイライト
-        _line_px(a[0], a[1], a[0], a[1], 7, s)
+        pset(round(a[0]), round(a[1]), 7)    # 刃先のハイライト
     if tier >= 4 and (pyxel.frame_count // 6) % 5 == 0:
         # ダイヤ以上は、ときどき刃先がきらっと光る
-        for ox, oy in ((-s, 0), (s, 0), (0, -s), (0, s)):
-            _line_px(a[0] + ox * 2, a[1] + oy * 2, a[0] + ox * 2, a[1] + oy * 2, 7, s)
+        for ox, oy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+            pset(round(a[0]) + ox, round(a[1]) + oy, 7)
+
+
+def draw_pickaxe(hx, hy, tier, ang, face, scale=1):
+    """手もと (hx, hy) から ang の向きにピッケルを描く。
+    買い替えるほど 頭が大きく、太く、色も強くなる。
+    拡大するときは、1倍で画像バンクに描いてから拡大して貼る（線がぎざぎざにならない）。"""
+    if scale == 1:
+        _pickaxe_pixels(pyxel.pset, hx, hy, tier, ang, face)
+        return
+    img = pyxel.images[PICK_BANK]
+    img.rect(0, 0, 32, 32, PICK_KEY)
+    _pickaxe_pixels(img.pset, 16, 16, tier, ang, face)
+    # blt の拡大は貼り付け先の中心が基準。手もと(16,16)が (hx, hy) に来るよう置く
+    pyxel.blt(hx - 16, hy - 16, PICK_BANK, 0, 0, 32, 32, PICK_KEY, scale=scale)
 
 
 def _fmt_scaled(n, div):
@@ -800,7 +830,7 @@ ORE_TYPES = {
     "bismuth": {"name": "蒼鉛鉱", "hp": 1500000, "exp": 2500, "gold": 6000,
                 "col": 12, "dark": 5, "r": 11},
     # 幻の鉱床のかけら。運を積むほど見つかる。最深部だけ。
-    "shard": {"name": "幻片", "hp": 6000000, "exp": 8000, "gold": 28000,
+    "shard": {"name": "まぼろしのかけら", "hp": 6000000, "exp": 8000, "gold": 28000,
               "col": 14, "dark": 2, "r": 11},
     # B6以降。本編クリア後の装備を前提にした硬さと実入りにする。
     "abyss": {"name": "深層鉱", "hp": 20000000, "exp": 26000, "gold": 230000,
@@ -848,11 +878,11 @@ FLOORS = [
         "cat_find": 20000,
     },
     {
-        "name": "B5F 幻のひみつ道", "bg": 2, "rock": 1, "pal": {4: 2, 13: 14, 9: 14},
+        "name": "B5F まぼろしの道", "bg": 2, "rock": 1, "pal": {4: 2, 13: 14, 9: 14},
         "spawn": {"silver": 14, "gold": 32, "gem": 34, "bismuth": 16},
         # 幻片は運を積むほど見つかる。運0では滅多に出ない。
         "spawn_luck": {"shard": 0.55},
-        "boss": "幻の鉱床", "witch": "最果てよ。……ナポちゃん、本気ね。",
+        "boss": "まぼろしの岩", "witch": "最果てよ。……ナポちゃん、本気ね。",
         "ph_hp": 160000000, "ph_gold": 7000000, "ph_exp": 60000, "potion": 900000,
         "pest": {"every": 13, "speed": 2.00, "warn": 16, "max": 1, "linger": False},
         "cat_find": 50000,
@@ -896,10 +926,10 @@ FLOORS = [
         "cat_find": 500000,
     },
     {
-        "name": "B10F 幻鉱の源", "bg": 0, "rock": 5, "pal": {4: 0, 13: 5, 9: 7},
+        "name": "B10F いちばん底", "bg": 0, "rock": 5, "pal": {4: 0, 13: 5, 9: 7},
         "spawn": {"molten": 14, "void": 26, "primeval": 60},
         "spawn_luck": {"primeval": 0.5},
-        "boss": "幻鉱そのもの", "witch": "……いってらっしゃい。ここで待ってるわ。",
+        "boss": "まぼろしの大岩", "witch": "……いってらっしゃい。ここで待ってるわ。",
         "ph_hp": 130000000000, "ph_gold": 600000000, "ph_exp": 3000000, "potion": 600000000,
         "pest": {"every": 9, "speed": 2.30, "warn": 14, "max": 2, "linger": True},
         "cat_find": 800000,
@@ -915,7 +945,7 @@ PICKAXES = [
     {"name": "ダイヤのピッケル", "mult": 75, "price": 400000, "col": 12},
     # 値段は「ボス初回撃破の合計(1,838,500) + 深層での採掘」で届く額に置く。
     # 低層ループは裏技であって基本ルートではないので、それを当てにした値付けはしない。
-    {"name": "幻のピッケル", "mult": 220, "price": 1800000, "col": 8},
+    {"name": "まぼろしのピッケル", "mult": 220, "price": 1800000, "col": 8},
     # ここから深層。B6以降でしか売られないので、本編だけ遊ぶ人の目には触れない。
     # 倍率は全体と同じ x2.9 の梯子。値段は「一つ前の階のボス報酬で6〜7割まで賄える」
     # ように置く（本編と同じ「あと一歩」の設計ルール）。
@@ -976,7 +1006,7 @@ FANFARE_TIME = 4 * FPS     # お祝いの表示時間
 TRINKETS = [
     ("sai", "採バッチ", "金メッキ。ただの飾り", 6_000_000_000),
     ("kutsu", "掘バッチ", "同上。並ぶと少し嬉しい", 6_000_000_000),
-    ("maboroshi", "幻バッチ", "本物の幻鉱でできている（らしい）", 6_000_000_000),
+    ("maboroshi", "まぼろしバッチ", "本物のまぼろしの石（らしい）", 6_000_000_000),
 ]
 
 
@@ -1715,7 +1745,7 @@ class App:
     def __init__(self):
         global FONT
         # ESC はプレイ中の一時停止に使うので、Pyxel の「ESCで即終了」は切る。
-        pyxel.init(SCREEN_W, SCREEN_H, title="幻鉱 -MABOROSHI-", fps=FPS,
+        pyxel.init(SCREEN_W, SCREEN_H, title="ほりほりナポ", fps=FPS,
                    quit_key=pyxel.KEY_NONE)
         FONT = load_jp_font()
         load_resources()
@@ -1755,6 +1785,9 @@ class App:
         self.phantom_kills = {}      # 階 -> その階で砕いたボスの数
         self.shop_cursor = 0
         self.shop_scroll = 0
+        self.shop_tab = 0
+        self.shop_seen = set()      # お店を閉じたときに買えた品物の種類
+        self._shop_new = False
         self.cheat_pos = 0
         self.cheated = False        # この回で裏技を使った
         self.potion_used = False    # この回で薬を飲んだ（実績「薬いらず」用）
@@ -1938,7 +1971,6 @@ class App:
                 return
             self.reset()
             self.state = ST_INTRO
-            self.intro_page = 0
             pyxel.play(1, 4)
             return
         if pyxel.btnp(pyxel.KEY_ESCAPE) and not IS_WEB:
@@ -1946,13 +1978,9 @@ class App:
 
     # --- はじめの お話 -----------------------------------------------------
     def update_intro(self):
-        if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_SPACE):
-            self.intro_page += 1
+        if any(pyxel.btnp(k) for k in (pyxel.KEY_Z, pyxel.KEY_RETURN, pyxel.KEY_SPACE,
+                                       pyxel.KEY_X, pyxel.KEY_ESCAPE)):
             pyxel.play(1, 0)
-            if self.intro_page >= len(INTRO_PAGES):
-                self.start_play()
-            return
-        if pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
             self.start_play()
 
     def start_play(self):
@@ -1972,36 +2000,29 @@ class App:
                 pyxel.pset(x, y, 7)
             elif (t // 10 + i) % 6 < 3:
                 pyxel.pset(x, y, 5)
-        # 地面と坑道の入口
+        # 地面と、地下へつづく穴
         pyxel.rect(0, 112, SCREEN_W, 12, 4)
         pyxel.line(0, 112, SCREEN_W, 112, 9)
         pyxel.elli(150, 66, 70, 50, 0)
         pyxel.ellib(150, 66, 70, 50, 5)
         pyxel.rect(150, 91, 70, 21, 0)
-        # まじょ（左）とナポ（右）。話している方だけ、ふわっと上下する
-        who = INTRO_PAGES[min(self.intro_page, len(INTRO_PAGES) - 1)][0]
-        wb = int(math.sin(t * 0.15) * 2) if who == "まじょ" else 0
-        nb = int(math.sin(t * 0.2) * 2) if who == "ナポ" else 0
-        draw_pixel_art(WITCH_ART, WITCH_COLS, 30, 48 + wb, 4)
-        draw_pickaxe(196 + 12, 64 + nb + 27, 0, -2.0, -1, scale=3)   # 背中にかついだピッケル
-        sprite_scaled(*SPR_MINER[0], 16, 196, 64 + nb, 3, flip=-1)
+        # 穴の奥で、まぼろしの石がちらっと光る
+        if (t // 8) % 4 != 0:
+            draw_ore_icon("shard", 185, 88, 1)
+        # ナポ（穴の方を向いて、ピッケルをかつぐ）
+        nb = int(math.sin(t * 0.2) * 2)
+        draw_pickaxe(80 - 12, 56 + nb + 27, 0, -2.0, 1, scale=3)
+        sprite_scaled(*SPR_MINER[0], 16, 80, 56 + nb, 3)
 
-        # 台詞の枠
-        page = INTRO_PAGES[min(self.intro_page, len(INTRO_PAGES) - 1)]
-        bx, by, bw, bh = 8, 128, SCREEN_W - 16, 100
-        panel(bx, by, bw, bh, 0, 10 if page[0] else 5, 1)
-        y = by + 8
-        if page[0]:
-            text_o(bx + 8, y, page[0], 14 if page[0] == "まじょ" else 11)
-            y += 16
-        for line in page[1]:
+        bx, by, bw, bh = 8, 132, SCREEN_W - 16, 90
+        panel(bx, by, bw, bh, 0, 10, 1)
+        y = by + 12
+        for line in INTRO_LINES:
             if line:
-                text_o(bx + 12, y, line, 7)
+                text_o(bx + 14, y, line, 7)
             y += 14
         if (t // 15) % 2 == 0:
-            text_o_r(bx + bw - 8, by + bh - 16, f"[{kn('Z')}] つぎへ", 10)
-        text_o(bx, SCREEN_H - 16, f"[{kn('X')}] とばす", 6)
-        text_o_r(SCREEN_W - 8, SCREEN_H - 16, f"{self.intro_page + 1} / {len(INTRO_PAGES)}", 6)
+            text_o_center(SCREEN_W // 2, SCREEN_H - 22, f"[{kn('Z')}] スタート", 10)
 
     # --- 中断セーブ ---------------------------------------------------------
     def suspend_snapshot(self):
@@ -2219,6 +2240,12 @@ class App:
             self.state = ST_SHOP
             self.shop_cursor = 0
             self.shop_scroll = 0
+            # 新しく買えるものがある売り場から開く
+            new = self.affordable_kinds() - self.shop_seen
+            for i, (_, its) in enumerate(self.shop_tabs()):
+                if any(self.item_kind(it) in new for it in its):
+                    self.shop_tab = i
+                    break
         if pyxel.btnp(pyxel.KEY_X):
             self.try_descend()
 
@@ -2883,9 +2910,48 @@ class App:
         return items
 
     SHOP_ROWS = 5
+    #   お店の売り場。左右で切り替える。売り場が見えていれば、
+    #   ピッケルのほかにも買えるものがあると、低学年でも気づける。
+    SHOP_TABS = (("ピッケル", ("pickaxe",)), ("つよさ", ("upgrade",)),
+                 ("なかま", ("cat", "bell")), ("くすり", ("potion",)),
+                 ("バッジ", ("trinket",)))
+
+    def shop_tabs(self):
+        """[(売り場の名前, 品物のリスト)]。品物のない売り場は出さない。"""
+        items = self.shop_items()
+        tabs = []
+        for name, types in self.SHOP_TABS:
+            its = [it for it in items if it["type"] in types]
+            if its:
+                tabs.append((name, its))
+        return tabs
+
+    def affordable(self, it):
+        return it["price"] is not None and self.player.gold >= it["price"]
+
+    @staticmethod
+    def item_kind(it):
+        return (it["type"], it.get("key"), it.get("idx"))
+
+    def affordable_kinds(self):
+        return {self.item_kind(it) for it in self.shop_items() if self.affordable(it)}
+
+    def shop_has_new(self):
+        """前にお店を閉じたときには買えなかった品物が、いま買えるか。
+        10フレームに1回だけ調べる（毎フレーム品物を並べ直すのは無駄なので）。"""
+        if pyxel.frame_count % 10 == 0 or not hasattr(self, "_shop_new"):
+            self._shop_new = bool(self.affordable_kinds() - self.shop_seen)
+        return self._shop_new
 
     def update_shop(self):
-        items = self.shop_items()
+        tabs = self.shop_tabs()
+        self.shop_tab %= len(tabs)
+        if pyxel.btnp(pyxel.KEY_RIGHT, 12, 6) or pyxel.btnp(pyxel.KEY_LEFT, 12, 6):
+            step = 1 if pyxel.btnp(pyxel.KEY_RIGHT, 12, 6) else -1
+            self.shop_tab = (self.shop_tab + step) % len(tabs)
+            self.shop_cursor = self.shop_scroll = 0
+            pyxel.play(1, 0)
+        items = tabs[self.shop_tab][1]
         n = len(items)
         self.shop_cursor = max(0, min(self.shop_cursor, n - 1))
         if pyxel.btnp(pyxel.KEY_DOWN, 12, 4):
@@ -2899,7 +2965,13 @@ class App:
         if pyxel.btnp(pyxel.KEY_Z) or pyxel.btnp(pyxel.KEY_RETURN):
             self.buy(items[self.shop_cursor])
         if pyxel.btnp(pyxel.KEY_S) or pyxel.btnp(pyxel.KEY_X) or pyxel.btnp(pyxel.KEY_ESCAPE):
-            self.state = ST_PLAY
+            self.close_shop()
+
+    def close_shop(self):
+        self.state = ST_PLAY
+        # いま買えるものは「見た」ことにする。次に新しく買えるものが出たら、みせを光らせる
+        self.shop_seen = self.affordable_kinds()
+        self._shop_new = False
 
     def buy(self, item):
         p = self.player
@@ -3396,8 +3468,12 @@ class App:
         ws = [self.cmd_box_w(k, a) for k, a in cmds]
         gap = (SCREEN_W - 8 - sum(ws)) // (len(cmds) - 1)
         x = 4
+        glow = self.shop_has_new()
         for (k, a), w in zip(cmds, ws):
-            self.draw_cmd_box(x, ROW_HINT - 3, k, a)
+            hl = glow and k == "S"
+            self.draw_cmd_box(x, ROW_HINT - 3, k, a, hl=hl)
+            if hl and (pyxel.frame_count // 8) % 2 == 0:
+                draw_bang(x + w - 1, ROW_HINT - 3)    # 新しく買えるものがある
             x += w + gap
         # ひと休み。コマンドの段に入りきらないので、その一段上の右端に置く
         # （ボスのゲージの段と、メッセージの段のあいだにぴったり収める）
@@ -3416,11 +3492,11 @@ class App:
         return 2 + key_cap_w(key) + 3 + text_w(action) + 4
 
     @staticmethod
-    def draw_cmd_box(x, y, key, action, h=17):
-        """[キー ことば] を1つの枠で囲んで描く。"""
+    def draw_cmd_box(x, y, key, action, h=17, hl=False):
+        """[キー ことば] を1つの枠で囲んで描く。hl=True なら金色の枠で目立たせる。"""
         w = App.cmd_box_w(key, action)
-        pyxel.rect(x, y, w, h, 0)
-        pyxel.rectb(x, y, w, h, 5)
+        pyxel.rect(x, y, w, h, 5 if hl else 0)
+        pyxel.rectb(x, y, w, h, 10 if hl and (pyxel.frame_count // 8) % 2 == 0 else 5)
         top = y + (h - 13) // 2
         kx = x + 2 + key_cap(x + 2, top, key) + 3
         text_o(kx, top + 1, action, 7)
@@ -3478,12 +3554,15 @@ class App:
     # --- ショップ -----------------------------------------------------------
     def draw_shop(self):
         p = self.player
-        items = self.shop_items()
+        tabs = self.shop_tabs()
+        self.shop_tab %= len(tabs)
+        items = tabs[self.shop_tab][1]
         n = len(items)
         self.shop_cursor = max(0, min(self.shop_cursor, n - 1))
+        blink = (pyxel.frame_count // 12) % 2 == 0
 
-        x0, y0 = 10, 16
-        w, h = SCREEN_W - 20, SCREEN_H - 34
+        x0, y0 = 4, 4
+        w, h = SCREEN_W - 8, SCREEN_H - 8
         pyxel.rect(x0 + 2, y0 + 3, w, h, 0)          # 影
         panel(x0, y0, w, h, 1, 0, 5)
         pyxel.rect(x0 + 1, y0 + 1, w - 2, 15, 8)
@@ -3503,15 +3582,32 @@ class App:
             line = line[:-2] + "…"
         text_o(x0 + 25, y0 + 20, line, 14)
 
+        # 売り場のタブ。買えるものがある売り場には「！」
+        ty = y0 + 36
+        tws = [text_w(name) + 8 for name, _ in tabs]
+        gap = 3
+        tx = SCREEN_W // 2 - (sum(tws) + gap * (len(tabs) - 1)) // 2
+        if len(tabs) > 1 and blink:
+            pyxel.tri(tx - 10, ty + 7, tx - 5, ty + 3, tx - 5, ty + 11, 10)
+            ex = tx + sum(tws) + gap * (len(tabs) - 1)
+            pyxel.tri(ex + 9, ty + 7, ex + 4, ty + 3, ex + 4, ty + 11, 10)
+        for i, ((name, its), tw) in enumerate(zip(tabs, tws)):
+            sel = i == self.shop_tab
+            pyxel.rect(tx, ty, tw, 15, 10 if sel else 0)
+            pyxel.rectb(tx, ty, tw, 15, 10 if sel else 5)
+            text(tx + 4, ty + 2, name, 1 if sel else 7)
+            if any(self.affordable(it) for it in its):
+                draw_bang(tx + tw - 1, ty)
+            tx += tw + gap
+
         row_h = 32
-        y = y0 + 39
+        y = y0 + 58
         visible = items[self.shop_scroll:self.shop_scroll + self.SHOP_ROWS]
-        list_top = y
         for i, it in enumerate(visible):
             idx = self.shop_scroll + i
             sel = (idx == self.shop_cursor)
             # 品物ごとに枠で囲む。名前と説明がどの品物のものか、ひと目で分かるように
-            bx, by, bw, bh = x0 + 4, y - 3, w - 11, row_h - 3
+            bx, by, bw, bh = x0 + 4, y - 3, w - 8, row_h - 3
             if sel:
                 pyxel.rect(bx, by, bw, bh, 5)
                 pyxel.rectb(bx - 1, by - 1, bw + 2, bh + 2, 10)
@@ -3530,31 +3626,25 @@ class App:
                 name_col = 10         # 選択中は青地に映える金色にそろえる
             text_o(x0 + 15, y - 1, it["label"], name_col, 1 if sel else 0)
             text(x0 + 15, y + 13, it["sub"], 13 if sold else (7 if sel else 6))
-
             if sold:
-                text_o_r(x0 + w - 11, y - 1, "売り切れ", 13)
+                text_o_r(x0 + w - 8, y - 1, "売り切れ", 13)
             else:
-                text_o_r(x0 + w - 11, y - 1, fmt_ceil(it["price"]), 10 if afford else 14)
+                text_o_r(x0 + w - 8, y - 1, fmt_ceil(it["price"]), 10 if afford else 14)
             y += row_h
 
-        # 画面外にまだ品物があることを、点滅する三角で知らせる
-        blink = (pyxel.frame_count // 12) % 2 == 0
-        ax = x0 + w // 2
-        if self.shop_scroll > 0 and blink:
-            pyxel.tri(ax, list_top - 8, ax - 4, list_top - 3, ax + 4, list_top - 3, 10)
-        if self.shop_scroll + self.SHOP_ROWS < n and blink:
-            by = list_top + self.SHOP_ROWS * row_h
-            pyxel.tri(ax, by + 4, ax - 4, by - 1, ax + 4, by - 1, 10)
+        # リストの外に品物が残っているときは、その数を点滅で知らせる（リストには重ねない）
+        above = self.shop_scroll
+        below = max(0, n - self.shop_scroll - self.SHOP_ROWS)
+        my = y0 + 58 + self.SHOP_ROWS * row_h - 2
+        if (above or below) and blink:
+            parts = []
+            if above:
+                parts.append(f"▲ うえに あと{above}こ")
+            if below:
+                parts.append(f"▼ したに あと{below}こ")
+            text_o_center(SCREEN_W // 2, my, "   ".join(parts), 10)
 
-        # スクロールの位置を示す簡易バー
-        if n > self.SHOP_ROWS:
-            track_y, track_h = list_top, self.SHOP_ROWS * row_h
-            bar_h = max(8, int(track_h * self.SHOP_ROWS / n))
-            bar_y = track_y + int(track_h * self.shop_scroll / n)
-            pyxel.rect(x0 + w - 3, track_y, 2, track_h, 1)
-            pyxel.rect(x0 + w - 3, bar_y, 2, bar_h, 13)
-
-        cmds = (("↑↓", "えらぶ"), ("Z", "かう"), ("S", "とじる"))
+        cmds = (("↑↓←→", "えらぶ"), ("Z", "かう"), ("S", "とじる"))
         gap = 6
         total = sum(self.cmd_box_w(k, a) for k, a in cmds) + gap * (len(cmds) - 1)
         x = SCREEN_W // 2 - total // 2
@@ -3639,25 +3729,35 @@ class App:
                 pyxel.line(x, y, x, y + 9, 2)
         pyxel.line(0, 218, SCREEN_W, 218, 9)
 
-        # ナポ（4倍）。ふわふわ上下する。足もとに影
-        bob = int(math.sin(t * 0.12) * 3)
-        pyxel.elli(cx - 22, 181, 44, 9, 1)
-        sprite_scaled(*SPR_MINER[0], 16, cx, 114 + bob, 4)
-        # まわりに鉱石。きらっと光る
-        for kind, ox, oy, ph in (("gold", -80, 128, 0), ("gem", 80, 124, 12), ("copper", -54, 154, 7), ("silver", 54, 156, 20)):
-            sprite_scaled(*SPR_ORE[kind], 16, cx + ox, oy + int(math.sin((t + ph * 5) * 0.1) * 2), 2)
-            if (t // 6 + ph) % 10 == 0:
-                sx, sy = cx + ox + 8, oy - 4
+        # 鉱石を全種類、安いものから高いものへ、弧を描くように並べる。ときどききらっと光る
+        kinds = sorted(ORE_TYPES, key=lambda k: ORE_TYPES[k]["gold"])
+        n = len(kinds)
+        for i, kind in enumerate(kinds):
+            a = math.pi + math.pi * (i + 0.5) / n
+            ox = cx + math.cos(a) * 108
+            oy = 150 + math.sin(a) * 82 + math.sin((t + i * 9) * 0.1) * 2
+            draw_ore_icon(kind, int(ox), int(oy), 1)
+            if (t // 5 + i * 7) % 23 == 0:
+                sx, sy = int(ox) + 7, int(oy) - 7
                 pyxel.line(sx - 3, sy, sx + 3, sy, 7)
                 pyxel.line(sx, sy - 3, sx, sy + 3, 7)
+                pyxel.pset(sx, sy, 10)
+
+        # まじょ（左下）。おみせの人
+        draw_pixel_art(WITCH_ART, WITCH_COLS, 10, 170 + int(math.sin(t * 0.09) * 2), 3)
+
+        # ナポ（4倍）。ピッケルを持って、ときどき振り下ろす
+        bob = int(math.sin(t * 0.12) * 3)
+        pyxel.elli(cx - 22, 181, 44, 9, 1)
+        phase = t % 60
+        swing = {48: 4, 49: 4, 50: 3, 51: 3, 52: 2, 53: 2, 54: 2, 55: 1}.get(phase, 0)
+        top = 114 + bob
+        sprite_scaled(*SPR_MINER[1 if swing else 0], 16, cx, top, 4)
+        draw_pickaxe(cx + 20, top + 40, 4, PICK_POSE[swing], 1, scale=4)
 
         # タイトル。金とピンクのふち取り、波うつ
         wave = int(math.sin(t * 0.08) * 2)
-        text_big_o(cx, 14 + wave, "ナポの幻鉱", 10, scale=3, oc=0, shadow=8)
-        text_o_center(cx, 66, "- M A B O R O S H I -", 14, 0)
-
-        text_o_center(cx, 90, "ナポと いっしょに", 7)
-        text_o_center(cx, 103, "幻の鉱石を ほりほり！", 7)
+        text_big_o(cx, 16 + wave, "ほりほりナポ", 10, scale=3, oc=0, shadow=8)
 
         # スタートボタン（金色＝選んでいる、灰色＝選べる）
         if self.title_view == "ach":
@@ -3719,9 +3819,9 @@ class App:
         col = 10 if (pyxel.frame_count // 8) % 2 == 0 else 7
         big_h = (FONT_H + 3) * 2
 
-        head1, head2, sub = "ナポは幻の鉱石を", "手に入れた！", "まじょも 大よろこび！"
+        head1, head2, sub = "ナポは まぼろしの石を", "見つけた！", "やったね！ おめでとう！"
         if self.deep_end:
-            head1, head2 = "ナポは坑道の底まで", "掘りきった！"
+            head1, head2 = "いちばん下まで", "ほりきった！"
             sub = "お金持ちすぎて ポケットがパンパン！"
         if self.completed:
             sub = "バッジ３つ ―― コンプリート！"
@@ -3798,34 +3898,32 @@ class App:
         if self.deep_end:
             text_o_center(SCREEN_W // 2, 22, "―― おしまい ――", 14)
             lines = [
-                "いちばん下まで掘ると、",
-                "そこは幻の鉱石だらけだった。",
+                "いちばん下は、",
+                "まぼろしの石で いっぱいだった。",
                 "",
-                "ナポは大きな袋に詰めこんで、",
-                "鼻歌まじりで地上へのぼった。",
+                "ナポは ふくろに つめこんで、",
+                "地上へ かえった。",
                 "",
                 "まじょは 目を まんまるにした。",
-                "「ほんとうに 掘ってきたの！？」",
+                "「ほんとうに ほってきたの！？」",
             ]
             if self.completed:
                 lines += ["", "バッジ３つ、ちゃんと持って帰った。"]
             if self.maxed:
-                lines += [f"Lv{MAX_LEVEL}。もう掘るものが なくなった。"]
+                lines += [f"Lv{MAX_LEVEL}。もう ほるものが ない。"]
         else:
             text_o_center(SCREEN_W // 2, 22, "―― ボーナスステージ ――", 10)
             lines = [
-                "帰ろうとしたら、足もとの岩から",
-                "青白い光が漏れていた。",
+                "かえろうとしたら、",
+                "足もとが 青く光っている。",
                 "",
-                "砕いてみると、下にもっと",
-                "すごい鉱石が埋まっている。",
+                "ほってみると、",
+                "まだまだ 下がある！",
                 "",
-                "B6F から B10F まで、",
-                "掘りたい放題のごほうびフロア！",
+                "B6F から B10F は",
+                "ボーナスステージ。",
                 "",
-                "気がすむまで ほりほりしよう。",
-                "",
-                "ナポは ピッケルを握り直した。",
+                "すきなだけ ほりほりしよう！",
             ]
         for i, s in enumerate(lines):
             if s:
