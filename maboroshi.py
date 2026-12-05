@@ -113,7 +113,7 @@ FIELD_BOTTOM = 194             # ここから下は下部コマンド帯
 UI_BOTTOM_Y = FIELD_BOTTOM
 
 # 下部コマンド帯の各行のY座標
-ROW_PH1 = 198                  # 幻の鉱床: 名前とゲージ
+ROW_PH1 = 197                  # 幻の鉱床: 名前とゲージ
 ROW_PH2 = 212                  # 幻の鉱床: 残り時間と必要時間
 ROW_INFO = 226                 # メッセージ / コンボ / バフ
 ROW_HINT = 241                 # 操作ヒント
@@ -2342,9 +2342,6 @@ class App:
             y = random.randint(FIELD_TOP + radius + 10, FIELD_BOTTOM - radius - 10)
             if math.hypot(x - self.player.x, y - self.player.y) < 32:
                 continue
-            _, bx, by, _, _ = self.pause_hint_rect()
-            if x + radius + 2 > bx and y + radius + 6 > by:
-                continue                # 右下の「休む」ボタンに隠れる場所
             if self.ladder and math.hypot(x - self.ladder[0], y - self.ladder[1]) < radius + 14:
                 continue
             if any(math.hypot(x - o.x, y - o.y) < radius + o.r + 3 for o in self.ores):
@@ -2911,8 +2908,6 @@ class App:
         self.draw_field()
         self.draw_top_bar()
         self.draw_bottom_bar()
-        if self.state == ST_PLAY and not self.paused:
-            self.draw_pause_hint()
         if self.state == ST_SHOP:
             self.draw_shop()
         if self.paused:
@@ -2922,26 +2917,6 @@ class App:
         if self.fanfare > 0:
             self.draw_fanfare()
         self.draw_toast()
-
-    @staticmethod
-    def pause_hint_rect():
-        key = "ESC" if not PAD_UI else kn("R")
-        w = key_cap_w(key) + 3 + text_w("休む") + 6
-        return key, SCREEN_W - 8 - w - 2, FIELD_BOTTOM - 8 - 16, w, 15
-
-    def draw_pause_hint(self):
-        """盤面の右下に「ひと休み」のボタンを置く。下のコマンド帯はハートで埋まっていて
-        入らないので、盤面の隅に小さく出す。ESC を押せるとは、言わないと気づかない。
-        鉱石はこの隅には湧かせない（find_spawn_pos）。ナポが近づいたら薄くする。"""
-        key, x, y, w, h = self.pause_hint_rect()
-        p = self.player
-        near = p.x > x - 12 and p.y > y - 14
-        pyxel.dither(0.35 if near else 1.0)
-        pyxel.rect(x, y, w, h, 1)
-        pyxel.rectb(x, y, w, h, 5)
-        kx = x + 2 + key_cap(x + 2, y + 1, key) + 3
-        text_o(kx, y + 2, "休む", 7)
-        pyxel.dither(1.0)
 
     def draw_toast(self):
         """実績解除の知らせ。上の帯の上にかぶせて、上からすべり込ませる。"""
@@ -3174,16 +3149,30 @@ class App:
         pyxel.pset(cx + 3, 6, 7)
         pyxel.pset(cx + 4, 6, 7)
 
-        if self.floor_index >= NORMAL_LAST:
+        # 体力。レベルや攻撃力と同じく自分の状態なので、上の帯にまとめる
+        hx = cx - 6 - p.max_hp * 10
+        for i in range(p.max_hp):
+            self.draw_heart(hx + i * 10, 5, i < p.hp)
+
+        left_end = 3 + text_w(fl["name"])
+        # 状況: ハシゴが見つかったら「ハシゴ!」、深層なら「最深部」。
+        # 名前とハートのあいだに入りきらないときは、ハシゴだけ小さな絵で出す。
+        if self.ladder is not None:
+            status, scol = "ハシゴ!", 10
+        elif self.floor_index >= NORMAL_LAST:
             status, scol = "最深部", 14
-        elif self.ladder is not None:
-            status, scol = "ハシゴ発見!", 11
         else:
             status, scol = "", 0
-        left_end = 3 + text_w(fl["name"])
-        right_start = cx
-        if status and text_w(status) + 12 < right_start - left_end:
-            text_o((left_end + right_start) // 2 - text_w(status) // 2, 2, status, scol)
+        if status and text_w(status) + 6 < hx - left_end:
+            if self.ladder is None or (pyxel.frame_count // 10) % 3 != 0:
+                text_o((left_end + hx) // 2 - text_w(status) // 2, 2, status, scol)
+        elif self.ladder is not None and (pyxel.frame_count // 10) % 3 != 0:
+            lx = left_end + 5
+            pyxel.rect(lx - 1, 1, 10, 14, 0)
+            pyxel.line(lx + 1, 2, lx + 1, 13, 9)
+            pyxel.line(lx + 6, 2, lx + 6, 13, 9)
+            for ry in (4, 7, 10):
+                pyxel.line(lx + 2, ry, lx + 5, ry, 10)
 
         # 2段目: レベル+EXP / 攻撃力 / ピッケル
         maxed = p.level >= MAX_LEVEL
@@ -3239,8 +3228,18 @@ class App:
             if p.potions > 0 and 4 + text_w(s) + 8 <= SCREEN_W - 4 - text_w(held):
                 text_o_r(SCREEN_W - 4, ROW_INFO, held, 10)
 
-        self.draw_key_hints(4, ROW_HINT - 2,
-                            (("Z", "ほる"), ("S", "みせ"), ("C", "くすり"), ("X", "はしご")))
+        # コマンドは「キー＋ことば」を1つの枠でくくる。どのキーがどの言葉か迷わない
+        cmds = (("Z", "ほる"), ("S", "みせ"), ("C", "くすり"), ("X", "はしご"))
+        ws = [self.cmd_box_w(k, a) for k, a in cmds]
+        gap = (SCREEN_W - 8 - sum(ws)) // (len(cmds) - 1)
+        x = 4
+        for (k, a), w in zip(cmds, ws):
+            self.draw_cmd_box(x, ROW_HINT - 3, k, a)
+            x += w + gap
+        # ひと休み。コマンドの段に入りきらないので、その一段上の右端に置く
+        # （ボスのゲージの段と、メッセージの段のあいだにぴったり収める）
+        rk = "ESC" if not PAD_UI else kn("R")
+        self.draw_cmd_box(SCREEN_W - 4 - self.cmd_box_w(rk, "休む"), ROW_INFO - 17, rk, "休む", h=15)
         if TUNING:
             text_r(SCREEN_W - 4 - p.max_hp * 7 - 6, ROW_HINT,
                    f"[1-5]コウモリ:{PEST_PRESETS[PEST_LEVEL][0]}", 14)
@@ -3248,9 +3247,20 @@ class App:
             text_r(SCREEN_W - 4 - p.max_hp * 7 - 6, ROW_HINT,
                    f"[D]ダメージ:{DMG_MODES[DMG_MODE][0]}", 14)
 
-        # 体力。階層を降りるたび全快するので、ここが尽きるのは「同じ階で3回やられた」とき。
-        for i in range(p.max_hp):
-            self.draw_heart(SCREEN_W - 5 - (p.max_hp - i) * 10, ROW_HINT - 1, i < p.hp)
+
+    @staticmethod
+    def cmd_box_w(key, action):
+        return 2 + key_cap_w(key) + 3 + text_w(action) + 4
+
+    @staticmethod
+    def draw_cmd_box(x, y, key, action, h=17):
+        """[キー ことば] を1つの枠で囲んで描く。"""
+        w = App.cmd_box_w(key, action)
+        pyxel.rect(x, y, w, h, 0)
+        pyxel.rectb(x, y, w, h, 5)
+        top = y + (h - 13) // 2
+        kx = x + 2 + key_cap(x + 2, top, key) + 3
+        text_o(kx, top + 1, action, 7)
 
     @staticmethod
     def key_hints_w(pairs):
