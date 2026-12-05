@@ -1836,6 +1836,9 @@ class App:
             self.reset()
             self.state = ST_PLAY
             self.start_bgm()
+            pause_key = "ESC" if not PAD_UI else kn("R")
+            self.set_message(f"{pause_key} で ひと休み・中断セーブ", 6)
+            self.message_timer = 150
             return
         if pyxel.btnp(pyxel.KEY_ESCAPE) and not IS_WEB:
             pyxel.quit()
@@ -2339,6 +2342,9 @@ class App:
             y = random.randint(FIELD_TOP + radius + 10, FIELD_BOTTOM - radius - 10)
             if math.hypot(x - self.player.x, y - self.player.y) < 32:
                 continue
+            _, bx, by, _, _ = self.pause_hint_rect()
+            if x + radius + 2 > bx and y + radius + 6 > by:
+                continue                # 右下の「休む」ボタンに隠れる場所
             if self.ladder and math.hypot(x - self.ladder[0], y - self.ladder[1]) < radius + 14:
                 continue
             if any(math.hypot(x - o.x, y - o.y) < radius + o.r + 3 for o in self.ores):
@@ -2905,6 +2911,8 @@ class App:
         self.draw_field()
         self.draw_top_bar()
         self.draw_bottom_bar()
+        if self.state == ST_PLAY and not self.paused:
+            self.draw_pause_hint()
         if self.state == ST_SHOP:
             self.draw_shop()
         if self.paused:
@@ -2914,6 +2922,26 @@ class App:
         if self.fanfare > 0:
             self.draw_fanfare()
         self.draw_toast()
+
+    @staticmethod
+    def pause_hint_rect():
+        key = "ESC" if not PAD_UI else kn("R")
+        w = key_cap_w(key) + 3 + text_w("休む") + 6
+        return key, SCREEN_W - 8 - w - 2, FIELD_BOTTOM - 8 - 16, w, 15
+
+    def draw_pause_hint(self):
+        """盤面の右下に「ひと休み」のボタンを置く。下のコマンド帯はハートで埋まっていて
+        入らないので、盤面の隅に小さく出す。ESC を押せるとは、言わないと気づかない。
+        鉱石はこの隅には湧かせない（find_spawn_pos）。ナポが近づいたら薄くする。"""
+        key, x, y, w, h = self.pause_hint_rect()
+        p = self.player
+        near = p.x > x - 12 and p.y > y - 14
+        pyxel.dither(0.35 if near else 1.0)
+        pyxel.rect(x, y, w, h, 1)
+        pyxel.rectb(x, y, w, h, 5)
+        kx = x + 2 + key_cap(x + 2, y + 1, key) + 3
+        text_o(kx, y + 2, "休む", 7)
+        pyxel.dither(1.0)
 
     def draw_toast(self):
         """実績解除の知らせ。上の帯の上にかぶせて、上からすべり込ませる。"""
