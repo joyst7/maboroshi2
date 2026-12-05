@@ -26,6 +26,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 
 import pyxel
@@ -612,11 +613,77 @@ def load_resources():
     HAS_SPRITES = False
 
 
+# ==============================================================================
+#  ことば（日本語 / English）
+#    英語は lang_en.py にまとめてある。画面に文字を描く直前に、ここで訳す。
+#    教室で使う版は日本語だけ。itch.io 版はビルドのときに LANG_SELECT を True にして、
+#    タイトルで 日本語 / English を選べるようにする。
+# ==============================================================================
+LANG_SELECT = False
+LANG = "ja"
+try:
+    import lang_en
+except Exception:
+    lang_en = None
+_JA_RE = re.compile(r"[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef―]")
+_TR_CACHE = {}
+TR_MISSING = set()       # 訳が無かった日本語（確認用）
+
+
+def tr(s):
+    """いまの言語での表示。日本語のときや、日本語を含まない文字列はそのまま返す。"""
+    if LANG == "ja" or lang_en is None or not s:
+        return s
+    r = _TR_CACHE.get(s)
+    if r is None:
+        r = _tr(s)
+        if len(_TR_CACHE) > 3000:
+            _TR_CACHE.clear()
+        _TR_CACHE[s] = r
+    return r
+
+
+def _tr(s):
+    if not _JA_RE.search(s):
+        return s
+    hit = lang_en.EN.get(s)
+    if hit is not None:
+        return hit
+    for pat, tmpl in lang_en.PATTERNS:
+        m = pat.match(s)
+        if m:
+            return tmpl.format(*[tr(g) for g in m.groups()])
+    TR_MISSING.add(s)
+    return s
+
+
+def detect_lang():
+    """はじめて遊ぶときの言語。ブラウザや PC の言語が日本語なら日本語、それ以外は英語。"""
+    try:
+        if IS_WEB:
+            from js import window
+            code = str(window.navigator.language or "")
+        else:
+            import locale
+            code = (locale.getlocale()[0] or os.environ.get("LANG", ""))
+        return "ja" if code.lower().startswith(("ja", "japanese")) else "en"
+    except Exception:
+        return "ja"
+
+
+def set_lang(lang):
+    global LANG
+    LANG = lang
+    _TR_CACHE.clear()
+    _BIG_CACHE.clear()
+
+
 def text(x, y, s, col):
-    pyxel.text(x, y, s, col, FONT)
+    pyxel.text(x, y, tr(s), col, FONT)
 
 
 def text_w(s):
+    s = tr(s)
     if FONT is not None:
         return FONT.text_width(s)
     return len(s) * 4
@@ -649,6 +716,7 @@ _BIG_CACHE = {}
 
 def text_big(cx, y, s, col, scale=3):
     """オフスクリーンに描いた文字を拡大転送する（内蔵の描画では拡大できないため）。"""
+    s = tr(s)
     key = (s, col)
     img = _BIG_CACHE.get(key)
     if img is None:
@@ -811,6 +879,8 @@ def _fmt_scaled(n, div):
     """深層の終盤は兆の桁にも届く。長い数字はテロップに収まらないので桁ごとに丸める。
     div は丸め方向（floor か ceil）を渡す。"""
     n = int(n)
+    if LANG == "en":
+        return _fmt_scaled_en(n, div)
     if n >= 1000000000000:
         v = div(n, 10000000000)          # 兆の百分の一単位
         return f"{v // 100}.{v % 100:02d}兆"
@@ -824,6 +894,20 @@ def _fmt_scaled(n, div):
     if n >= 10000:
         v = div(n, 1000)                 # 万の十分の一単位
         return f"{v // 10}.{v % 10}万"
+    return f"{n:,}"
+
+
+def _fmt_scaled_en(n, div):
+    """英語は K / M / B / T で丸める（3桁ごと）。"""
+    for unit, mark in ((10 ** 12, "T"), (10 ** 9, "B"), (10 ** 6, "M"), (10 ** 3, "K")):
+        if n >= unit and (mark != "K" or n >= 10000):
+            if n >= unit * 100:
+                return f"{div(n, unit):,}{mark}"
+            if n >= unit * 10:
+                v = div(n, unit // 10)
+                return f"{v // 10}.{v % 10}{mark}"
+            v = div(n, unit // 100)
+            return f"{v // 100}.{v % 100:02d}{mark}"
     return f"{n:,}"
 
 
@@ -847,6 +931,8 @@ def fmt_ceil(n):
 
 def mmss(frames):
     sec = frames // FPS
+    if LANG == "en":
+        return f"{sec // 60}:{sec % 60:02d}"
     return f"{sec // 60}分{sec % 60:02d}秒"
 
 
@@ -1787,6 +1873,9 @@ class App:
         self.bgm_on = True
         self.state = ST_TITLE
         self.title_cursor = 0
+        if LANG_SELECT:
+            pref = store_load("lang") or {}
+            set_lang(pref.get("lang") if pref.get("lang") in ("ja", "en") else detect_lang())
         self.load_title_saves()
         self.reset()
         pyxel.run(self.update, self.draw)
@@ -1976,6 +2065,8 @@ class App:
 
     def title_options(self):
         opts = ("resume", "new", "ach") if self.suspend_data else ("new", "ach")
+        if LANG_SELECT:
+            opts += ("lang",)        # itch.io 版だけ。日本語 / English
         if self.suspend_data or self.record:
             opts += ("erase",)       # 教室のPCで「最初から」遊びたい子のため。消すものがあるときだけ
         return opts
@@ -2061,6 +2152,11 @@ class App:
             if opts[self.title_cursor] == "ach":
                 self.title_view = "ach"
                 pyxel.play(1, 4)
+                return
+            if opts[self.title_cursor] == "lang":
+                set_lang("en" if LANG == "ja" else "ja")
+                store_save("lang", {"lang": LANG})
+                pyxel.play(1, 0)
                 return
             if opts[self.title_cursor] == "erase":
                 self.title_view = "erase1"
@@ -3785,7 +3881,7 @@ class App:
 
         # まじょの顔と、この階でのひとこと
         draw_pixel_art(WITCH_ART, WITCH_COLS, x0 + 5, y0 + 17)
-        line = FLOORS[self.floor_index]["witch"]
+        line = tr(FLOORS[self.floor_index]["witch"])
         while text_w(line) > w - 30 and len(line) > 4:   # 長すぎる台詞は詰める
             line = line[:-2] + "…"
         text_o(x0 + 25, y0 + 20, line, 14)
@@ -3983,7 +4079,7 @@ class App:
             self.draw_achievements()
             return
         opts = self.title_options()
-        big = [k for k in opts if k != "erase"]
+        big = [k for k in opts if k not in ("erase", "lang")]
         labels = {"resume": "つづきから",
                   "new": "はじめから" if "resume" in opts else "スタート",
                   "ach": f"じっせき {len(self.ach)}/{len(ACHIEVEMENTS)}"}
@@ -4001,9 +4097,21 @@ class App:
             label = labels[key] + (f"  [{kn('Z')}]" if sel else "")
             text_center(cx, by + (bh - FONT_H) // 2 + press, label, 1)
 
+        # ことばの切り替え。左下に小さく。いまの言語を明るく出す
+        if "lang" in opts:
+            sel = self.title_cursor == opts.index("lang")
+            parts = (("日本語", LANG == "ja"), (" / ", False), ("English", LANG == "en"))
+            lw = sum(text_w(t) for t, _ in parts) + 8
+            lx, ly = 4, SCREEN_H - 17
+            pyxel.rect(lx, ly, lw, 13, 5 if sel else 1)
+            pyxel.rectb(lx, ly, lw, 13, 10 if sel else 5)
+            tx = lx + 4
+            for t_, on in parts:
+                text(tx, ly + 1, t_, 10 if on else 13)
+                tx += text_w(t_)
         # データを消すボタン。目立たないよう、右下に小さく
         if "erase" in opts:
-            sel = self.title_cursor == len(opts) - 1
+            sel = self.title_cursor == opts.index("erase")
             lab = "データをけす" + (f" [{kn('Z')}]" if sel else "")
             ew = text_w(lab) + 8
             ex, ey = SCREEN_W - 4 - ew, SCREEN_H - 17
@@ -4153,15 +4261,18 @@ class App:
                 "",
                 "すきなだけ ほりほりしよう！",
             ]
+        # 行が多いとき（バッジ・レベル上限の行が足される）は、詰めて絵と重ならないようにする
+        top, step = (50, 15) if len(lines) <= 8 else (40, 13)
         for i, s in enumerate(lines):
             if s:
-                text_o(22, 50 + i * 15, s, 10 if i == len(lines) - 1 else 7)
+                text_o(22, top + i * step, s, 10 if i == len(lines) - 1 else 7)
 
         hop = abs(int(math.sin(pyxel.frame_count * 0.2) * 5))
+        cy = 176 if len(lines) <= 8 else 192
         if self.deep_end:
             # おどろく まじょ（ナポのとなり）
-            draw_pixel_art(WITCH_ART, WITCH_COLS, 172, 176, 2)
-        sprite_scaled(*SPR_MINER[1], 16, 226, 176 - hop, 2)
+            draw_pixel_art(WITCH_ART, WITCH_COLS, 172, cy, 2)
+        sprite_scaled(*SPR_MINER[1], 16, 226, cy - hop, 2)
         if (pyxel.frame_count // 15) % 2 == 0:
             if self.deep_end:
                 text_o_center(SCREEN_W // 2, 232, f"[{kn('R')}] もう一度掘る  [{kn('X')}] タイトルへ", 11)

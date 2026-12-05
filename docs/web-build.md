@@ -5,27 +5,24 @@
 
 ## 作り直しかた
 
-ゲーム本体を変更したら、この手順で作り直す。
+ゲーム本体を変更したら、リポジトリの1つ上のフォルダで次を実行する。
 
 ```sh
-mkdir -p /tmp/build/maboroshi
-cp maboroshi.py maboroshi.pyxres /tmp/build/maboroshi/
-cd /tmp/build
-pyxel package maboroshi maboroshi/maboroshi.py
-pyxel app2html maboroshi.pyxapp
-cp maboroshi.html <このリポジトリ>/index.html
+python3 maboroshi/tools/build_web.py
 ```
 
-`pyxel app2html` は毎回ファイルを丸ごと作り直すので、コピー後に
-Pyxel のライセンス表示コメントを1行目の `<!doctype html>` の直後へ入れ直す
-（[THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md) 参照）。
+これで2つ同時にできる。
 
-```html
-<!-- Powered by Pyxel (MIT License) - https://github.com/kitao/pyxel/blob/main/LICENSE -->
-```
+- 教室・GitHub Pages 用（日本語だけ）→ このリポジトリの `index.html`
+- itch.io 用（タイトルで 日本語 / English を選べる）→ `../maboroshi_itch/horihori_napo_web.zip`
 
-リポジトリのフォルダをそのまま `pyxel package` に渡すと docs/ や .git まで
-巻き込んで無駄に大きくなるので、必要な2ファイルだけを別の場所に置いて作る。
+中でやっていること:
+
+1. 必要なファイルだけを一時フォルダに置いて `pyxel package` → `pyxel app2html`
+   （リポジトリのフォルダをそのまま渡すと docs/ や .git まで入って大きくなる）
+2. 先頭に Pyxel のライセンス表示・文字コード・タイトルを入れる
+3. 埋め込まれたファイルが手元と同じか確かめる
+4. itch.io 版だけ `LANG_SELECT = True` に書き換えて、`lang_en.py` も一緒に入れる
 
 ## 置き場所
 

@@ -33,3 +33,17 @@ SOFTWARE.
 ```
 
 原文: https://github.com/kitao/pyxel/blob/main/LICENSE
+
+## umplus フォント（umplus_j12r.bdf）
+
+画面の文字には、Pyxel に同梱されている umplus フォントを使っています。
+M+ BITMAP FONTS をもとにしたフォントで、ライセンスは次のとおりです（M+ FONTS のライセンス）。
+
+```
+Copyright (C) 2002-2004 COZ
+
+These fonts are free softwares.
+Unlimited permission is granted to use, copy, and distribute it, with
+or without modification, either commercially and noncommercially.
+THESE FONTS ARE PROVIDED "AS IS" WITHOUT WARRANTY.
+```

@@ -41,6 +41,8 @@ https://joyst7.github.io/maboroshi2/
 | `maboroshi.py` | ゲーム本体。`python3 maboroshi.py` で起動 |
 | `build_assets.py` | スプライト生成。実行すると `maboroshi_seed.pyxres` を書き出す（種。本物は下記） |
 | `maboroshi.pyxres` | スプライトリソース。`pyxel edit maboroshi.pyxres` で編集可 |
+| `lang_en.py` | 英語のテキスト。itch.io 版でタイトルから 日本語 / English を切り替えられる |
+| `tools/build_web.py` | ブラウザ版を作る。教室用（日本語だけ）の `index.html` と、itch.io 用の zip を一度に作る |
 | `docs/design_v2.md` | 設計メモ。やりたいこと整理から数値バランスの検証まで |
 | `docs/web-build.md` | ブラウザ版の作り直しかた |
 
