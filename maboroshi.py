@@ -11,7 +11,7 @@
     C ......... 怪しい薬を飲む
     M ......... BGM ON/OFF
     R ......... リスタート（クリア後）
-    ESC / R ... 一時停止メニュー（プレイ中。中断してタイトルへ戻れる）
+    Enter/ESC . 一時停止メニュー（プレイ中。中断してタイトルへ戻れる）
     ESC ....... 終了（タイトル画面で）
 
   遊び方:
@@ -1987,7 +1987,7 @@ class App:
         """お話のあと、坑道に入る。タイムはここから数える。"""
         self.state = ST_PLAY
         self.start_bgm()
-        pause_key = "ESC" if not PAD_UI else kn("R")
+        pause_key = "Enter" if not PAD_UI else kn("R")
         self.set_message(f"{pause_key} で ひと休み・中断セーブ", 6)
         self.message_timer = 150
 
@@ -2199,8 +2199,9 @@ class App:
         if self.paused:
             self.update_pause()
             return
-        if pyxel.btnp(pyxel.KEY_ESCAPE) or pyxel.btnp(pyxel.KEY_R):
-            # 一時停止。止めている間はタイムも薬の残り時間も進まない。
+        if (pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_ESCAPE)
+                or pyxel.btnp(pyxel.KEY_R)):
+            # 一時停止。Enter が子どもにはいちばん押しやすい（ESC はふだん使わない）。止めている間はタイムも薬の残り時間も進まない。
             self.paused = True
             self.pause_cursor = 0
             return
@@ -2909,7 +2910,7 @@ class App:
                               "sub": sub, "price": None if bought else price, "col": 14})
         return items
 
-    SHOP_ROWS = 5
+    SHOP_ROWS = 6                # 本編では、どの売り場もスクロールなしで全部見える数
     #   お店の売り場。左右で切り替える。売り場が見えていれば、
     #   ピッケルのほかにも買えるものがあると、低学年でも気づける。
     SHOP_TABS = (("ピッケル", ("pickaxe",)), ("つよさ", ("upgrade",)),
@@ -3477,7 +3478,7 @@ class App:
             x += w + gap
         # ひと休み。コマンドの段に入りきらないので、その一段上の右端に置く
         # （ボスのゲージの段と、メッセージの段のあいだにぴったり収める）
-        rk = "ESC" if not PAD_UI else kn("R")
+        rk = "Enter" if not PAD_UI else kn("R")
         self.draw_cmd_box(SCREEN_W - 4 - self.cmd_box_w(rk, "休む"), ROW_INFO - 17, rk, "休む", h=15)
         if TUNING:
             text_r(SCREEN_W - 4 - p.max_hp * 7 - 6, ROW_HINT,
@@ -3600,14 +3601,14 @@ class App:
                 draw_bang(tx + tw - 1, ty)
             tx += tw + gap
 
-        row_h = 32
+        row_h = 27
         y = y0 + 58
         visible = items[self.shop_scroll:self.shop_scroll + self.SHOP_ROWS]
         for i, it in enumerate(visible):
             idx = self.shop_scroll + i
             sel = (idx == self.shop_cursor)
             # 品物ごとに枠で囲む。名前と説明がどの品物のものか、ひと目で分かるように
-            bx, by, bw, bh = x0 + 4, y - 3, w - 8, row_h - 3
+            bx, by, bw, bh = x0 + 4, y - 3, w - 8, row_h - 2
             if sel:
                 pyxel.rect(bx, by, bw, bh, 5)
                 pyxel.rectb(bx - 1, by - 1, bw + 2, bh + 2, 10)
@@ -3624,18 +3625,18 @@ class App:
             name_col = 13 if sold else (it["col"] if sel else 7)
             if sel and not sold:
                 name_col = 10         # 選択中は青地に映える金色にそろえる
-            text_o(x0 + 15, y - 1, it["label"], name_col, 1 if sel else 0)
-            text(x0 + 15, y + 13, it["sub"], 13 if sold else (7 if sel else 6))
+            text_o(x0 + 15, y - 2, it["label"], name_col, 1 if sel else 0)
+            text(x0 + 15, y + 10, it["sub"], 13 if sold else (7 if sel else 6))
             if sold:
-                text_o_r(x0 + w - 8, y - 1, "売り切れ", 13)
+                text_o_r(x0 + w - 8, y - 2, "売り切れ", 13)
             else:
-                text_o_r(x0 + w - 8, y - 1, fmt_ceil(it["price"]), 10 if afford else 14)
+                text_o_r(x0 + w - 8, y - 2, fmt_ceil(it["price"]), 10 if afford else 14)
             y += row_h
 
         # リストの外に品物が残っているときは、その数を点滅で知らせる（リストには重ねない）
         above = self.shop_scroll
         below = max(0, n - self.shop_scroll - self.SHOP_ROWS)
-        my = y0 + 58 + self.SHOP_ROWS * row_h - 2
+        my = y0 + 58 + self.SHOP_ROWS * row_h - 1
         if (above or below) and blink:
             parts = []
             if above:
@@ -3649,7 +3650,7 @@ class App:
         total = sum(self.cmd_box_w(k, a) for k, a in cmds) + gap * (len(cmds) - 1)
         x = SCREEN_W // 2 - total // 2
         for k, a in cmds:
-            self.draw_cmd_box(x, y0 + h - 20, k, a)
+            self.draw_cmd_box(x, y0 + h - 16, k, a, h=15)
             x += self.cmd_box_w(k, a) + gap
 
     # --- タイトル -----------------------------------------------------------
@@ -3792,7 +3793,7 @@ class App:
             text_o_center(cx, 244, "START:ひと休み  BACK:おんがく", 6)
         else:
             text_o_center(cx, 232, "矢印:うごく  Z:ほる  S:おみせ  M:BGM", 7)
-            text_o_center(cx, 244, "ESC:ひと休み（中断セーブもここから）", 6)
+            text_o_center(cx, 244, "Enter:ひと休み（中断セーブもここから）", 6)
 
     # --- クリア -------------------------------------------------------------
     # クリア画面は上から順に立ち上げる。全部が同時に出ると結果表であって
